@@ -1,0 +1,1941 @@
+﻿
+========== FILE: C:\Users\user\Desktop\snake_c_version5\include\ai_snake.h ==========
+
+#ifndef AI_SNAKE_H
+#define AI_SNAKE_H
+
+#include "game_types.h"
+
+/* Decide, move and collide every AI snake (each on its own clock). */
+void ai_snake_update(GameState *state, float dt);
+
+/* Knock an AI snake out (it fades out, then respawns after a cooldown). */
+void ai_snake_eliminate(GameState *state, int idx);
+
+#endif /* AI_SNAKE_H */
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\include\booster.h ==========
+
+#ifndef BOOSTER_H
+#define BOOSTER_H
+
+#include "game_types.h"
+
+/* Tick speed-boost timers and spawn a booster every BOOSTER_SPAWN_INTERVAL. */
+void booster_update(GameState *state, float dt);
+
+/* A snake picked up the booster on the map: apply its (rand()-chosen) effect. */
+void booster_collect(GameState *state, Snake *snake);
+
+/* A snake ate a special food: gold = short speed boost, red = +1 life. */
+void booster_apply_food(Snake *snake, FoodType type);
+
+#endif /* BOOSTER_H */
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\include\game_types.h ==========
+
+#ifndef GAME_TYPES_H
+#define GAME_TYPES_H
+
+#include <stdbool.h>
+#include <stddef.h>
+
+/* ---- Tunable gameplay constants (edit these for the live-change demo) ---- */
+#define MIN_MAP_SIZE           5
+#define MAX_MAP_SIZE           50     /* classic mode: width and height up to 50 */
+#define DEFAULT_MAP_WIDTH      20
+#define DEFAULT_MAP_HEIGHT     15
+#define ENDLESS_MAX_WIDTH      80     /* endless mode: a bigger arena is allowed */
+#define ENDLESS_MAX_HEIGHT     50
+#define ENDLESS_DEFAULT_WIDTH  40
+#define ENDLESS_DEFAULT_HEIGHT 30
+#define MAX_SNAKE_SEGMENTS     1024
+#define MAX_AI_SNAKES          2
+#define MAX_LEVELS             3
+#define MAX_LIVES              3
+#define INITIAL_LIVES          1
+#define SCORE_PER_FOOD         10
+#define SPEED_BOOST_DURATION   5.0f   /* seconds */
+#define SPEED_BOOST_FACTOR     0.65f  /* step-interval multiplier while boosted (<1 = faster) */
+#define SPEED_SCORE_MULTIPLIER 1.5f
+#define SIZE_REDUCE_AMOUNT     3      /* segments removed by a Size Reducer */
+#define MIN_SNAKE_LENGTH       2
+#define INVINCIBLE_DURATION    2.0f   /* seconds of safety after losing a life */
+#define AI_INTERVAL_SCALE      1.15f  /* AI is slightly slower than the player */
+#define AI_RESPAWN_COOLDOWN    4.0f
+#define AI_DEATH_FADE_TIME     0.45f  /* a dead AI fades out instead of vanishing */
+#define MIN_STEP_INTERVAL      0.03f
+#define BOOSTER_SPAWN_INTERVAL 6.0f
+
+/* ---- Special food (classic mode only). Chances are per food spawn, in percent;
+ *      the remaining chance (80%) is a normal food, so each special food is rarer. */
+#define SPECIAL_SPEED_CHANCE   12     /* gold food: speed boost                    */
+#define SPECIAL_LIFE_CHANCE     8     /* red food:  +1 life                        */
+#define SPECIAL_SPEED_DURATION 2.0f   /* seconds of speed from a gold food         */
+
+/* ---- Endless mode ---- */
+#define ENDLESS_LEVEL          2      /* speed / AI skill used by endless mode     */
+#define ENDLESS_PLAYER_RESPAWN 3.0f   /* seconds before the player comes back      */
+#define MIN_CELLS_FOR_TWO_AI   60     /* smaller boards only get one AI snake      */
+
+typedef enum { DIR_UP = 0, DIR_DOWN, DIR_LEFT, DIR_RIGHT } Direction;
+
+typedef enum {
+    CELL_EMPTY = 0, CELL_WALL, CELL_OBSTACLE, CELL_FOOD, CELL_BOOSTER,
+    CELL_PLAYER_HEAD, CELL_PLAYER_BODY, CELL_AI_HEAD, CELL_AI_BODY
+} CellType;
+
+typedef enum {
+    BOOSTER_NONE = 0, BOOSTER_SPEED, BOOSTER_SIZE_REDUCE, BOOSTER_EXTRA_LIFE
+} BoosterType;
+
+typedef enum {
+    SCREEN_MENU = 0, SCREEN_PLAYING, SCREEN_PAUSED,
+    SCREEN_LEVEL_CLEAR, SCREEN_GAME_OVER, SCREEN_VICTORY,
+    SCREEN_CONFIRM_QUIT          /* "leave the game?" dialog, game is frozen */
+} GameScreenState;
+
+typedef enum { MODE_CLASSIC = 0, MODE_ENDLESS } GameMode;
+
+typedef enum { FOOD_NORMAL = 0, FOOD_SPEED, FOOD_LIFE } FoodType;
+
+typedef struct { int x; int y; } Point;
+
+typedef struct {
+    Point pos;
+    FoodType type;
+} FoodItem;
+
+/*
+ * One snake (player or AI).
+ * `progress` is the snake's OWN animation phase (0..1) between its previous
+ * logical cell and its current one. Every snake owns its progress, because
+ * every snake moves on its own clock. Sharing one value between snakes was
+ * what made the AI look like it was stuttering.
+ */
+typedef struct {
+    Point segments[MAX_SNAKE_SEGMENTS];       /* logical cells, [0] = head */
+    Point prev_segments[MAX_SNAKE_SEGMENTS];  /* cells before the last step */
+    int   length;
+    Direction dir;                            /* direction of the last step */
+    Direction next_dir;                       /* direction requested for the next step */
+    bool  alive;
+    int   lives;
+    float invincible_timer;
+    float speed_timer;                        /* >0 while a Speed Booster is active */
+    float progress;                           /* 0..1 phase towards the next step */
+    float respawn_timer;                      /* AI: time since death */
+} Snake;
+
+typedef struct {
+    bool  active;            /* a booster is lying on the map */
+    Point pos;
+    BoosterType spawned_type;/* decided with rand() when it spawns */
+    float spawn_timer;
+} BoosterManager;
+
+typedef struct {
+    int width, height;
+    CellType **grid;         /* grid[y][x], allocated with malloc/calloc */
+    FoodItem *foods;         /* every food on the map, malloc'd (capacity = width * height) */
+    int food_count, food_cap;
+} GameMap;
+
+typedef struct {
+    int level;
+    int target_length;
+    float base_move_interval;
+    float obstacle_ratio;
+    int ai_count;
+} LevelConfig;
+
+typedef struct {
+    GameScreenState screen;
+    GameMode mode;
+    int setup_w[2], setup_h[2];   /* menu map size remembered per mode (index = GameMode) */
+    int current_level;
+    int score, high_score, foods_eaten;
+    GameMap map;
+    Snake player;
+    Snake ai_snakes[MAX_AI_SNAKES];
+    int active_ai_count;
+    BoosterManager booster;
+} GameState;
+
+#endif /* GAME_TYPES_H */
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\include\map.h ==========
+
+#ifndef MAP_H
+#define MAP_H
+
+#include <stdbool.h>
+#include "game_types.h"
+
+/* Allocate / free the 2D grid (grid[y][x]) dynamically. */
+bool map_init(GameMap *map, int width, int height);
+void map_free(GameMap *map);
+
+/* Reset the grid (walls on the border) and scatter obstacles with rand(),
+ * keeping a safe zone around both spawn points. */
+void map_generate_obstacles(GameMap *map, float obstacle_ratio, Point player_spawn,
+                            Point ai_spawn, int safe_radius);
+
+/* Rebuild the dynamic layer (food, booster, snakes) of the grid. */
+void map_clear_dynamic_entities(GameMap *map);
+void map_sync_entities(GameMap *map, const Snake *player, const Snake *ai_snakes, int ai_count,
+                       const BoosterManager *booster);
+void map_sync_state(GameState *state);   /* convenience wrapper over map_sync_entities */
+
+/* Food list: any number of foods can be on the map (endless mode drops many). */
+int  map_food_index_at(const GameMap *map, int x, int y);      /* -1 if none */
+bool map_add_food(GameMap *map, Point pos, FoodType type);
+void map_remove_food(GameMap *map, int index);
+
+/* Pick a random empty cell for food / a booster (call map_sync_state first). */
+bool map_spawn_food(GameMap *map, FoodType type, Point *out_pos);
+bool map_spawn_booster_pos(const GameMap *map, Point *out_pos);
+
+bool map_is_inside(const GameMap *map, int x, int y);
+bool map_is_walkable_for_snake(const GameMap *map, int x, int y);
+
+#endif /* MAP_H */
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\include\render.h ==========
+
+#ifndef RENDER_H
+#define RENDER_H
+
+#include <stdbool.h>
+#include "raylib.h"
+#include "game_types.h"
+
+typedef struct {
+    bool audio_ready;
+    Music bgm;
+    Sound sfx_eat, sfx_booster, sfx_shield, sfx_ai_down, sfx_win, sfx_lose;
+    bool has_bgm, has_eat, has_booster, has_shield, has_ai_down, has_win, has_lose;
+} RenderAudio;
+
+typedef enum {
+    MENU_ACTION_NONE = 0, MENU_ACTION_START_GAME, MENU_ACTION_RESTART,
+    MENU_ACTION_NEXT_LEVEL, MENU_ACTION_BACK_TO_MENU, MENU_ACTION_QUIT
+} MenuAction;
+
+void render_audio_init(RenderAudio *audio);
+void render_audio_free(RenderAudio *audio);
+void render_audio_update(RenderAudio *audio, bool playing);
+void render_play_eat(RenderAudio *audio);
+void render_play_booster(RenderAudio *audio);
+void render_play_shield(RenderAudio *audio);
+void render_play_ai_down(RenderAudio *audio);
+void render_play_win(RenderAudio *audio);
+void render_play_lose(RenderAudio *audio);
+
+MenuAction render_update_menu_input(GameState *state, int *input_w, int *input_h, int *active_field);
+void render_draw_frame(const GameState *state, const RenderAudio *audio,
+                       int input_w, int input_h, int active_field);
+
+#endif /* RENDER_H */
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\include\snake.h ==========
+
+#ifndef SNAKE_H
+#define SNAKE_H
+
+#include <stdbool.h>
+#include "game_types.h"
+
+LevelConfig snake_get_level_config(int level);
+LevelConfig snake_get_game_config(const GameState *state);
+
+bool  snake_is_opposite(Direction a, Direction b);
+void  snake_dir_delta(Direction dir, int *dx, int *dy);
+float snake_step_interval(const Snake *s, int level, bool is_ai);
+void  snake_hold(Snake *s);
+void  snake_advance(Snake *s, Point new_head, bool grow);
+
+void  snake_visual_pos(const Snake *s, int i, float *fx, float *fy);
+
+void snake_ensure_food(GameState *state);
+void snake_drop_as_food(GameState *state, const Snake *s);
+void snake_board_fill(const GameState *state, int *occupied, int *inner);
+void snake_check_board_full(GameState *state);
+
+void snake_init_for_level(GameState *state, int level, bool keep_progress);
+void snake_handle_player_input(Snake *player, int ox, int oy, int cs);
+void snake_step_player(GameState *state, float dt);
+void snake_update_timers(GameState *state, float dt);
+
+#endif /* SNAKE_H */
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\src\ai_snake.c ==========
+
+/*
+ * ai_snake.c - AI opponents: path-finding (BFS), safety check (flood fill), movement.
+ *
+ * [AI-assisted: Claude (Anthropic), Dec 2026 - performance + animation rewrite.
+ *  What changed: (1) every AI has its own animation clock (snake.progress);
+ *  (2) one scratch workspace is malloc'd once per frame instead of 3-6 mallocs
+ *  per decision; (3) a "blocked" bitmap is built once per decision so BFS looks
+ *  cells up in O(1) instead of scanning every snake segment for every cell;
+ *  (4) a single BFS now serves both the food and the booster target.
+ *  Verified with tests/visual_smoothness.c and by reading each function.]
+ */
+#include <stdlib.h>
+#include <string.h>
+#include "ai_snake.h"
+#include "booster.h"
+#include "snake.h"
+#include "map.h"
+
+static const Direction ALL_DIRS[4] = { DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };
+
+/* Reusable scratch memory for one ai_snake_update() call. */
+typedef struct {
+    int w, h, cap;
+    unsigned char *blocked;   /* 1 = impassable for the AI being decided */
+    unsigned char *visited;   /* flood-fill marks */
+    int   *dist;              /* BFS distance from the head, -1 = unreached */
+    Point *parent;            /* BFS parent cell */
+    Point *queue;             /* shared BFS / flood-fill queue */
+} AiWorkspace;
+
+static bool ws_init(AiWorkspace *ws, int w, int h) {
+    ws->w = w;
+    ws->h = h;
+    ws->cap = w * h;
+    ws->blocked = (unsigned char *)malloc((size_t)ws->cap);
+    ws->visited = (unsigned char *)malloc((size_t)ws->cap);
+    ws->dist    = (int *)malloc((size_t)ws->cap * sizeof(int));
+    ws->parent  = (Point *)malloc((size_t)ws->cap * sizeof(Point));
+    ws->queue   = (Point *)malloc((size_t)ws->cap * sizeof(Point));
+    if (ws->blocked && ws->visited && ws->dist && ws->parent && ws->queue) return true;
+    free(ws->blocked); free(ws->visited); free(ws->dist); free(ws->parent); free(ws->queue);
+    *ws = (AiWorkspace){ 0 };
+    return false;
+}
+
+static void ws_free(AiWorkspace *ws) {
+    free(ws->blocked); free(ws->visited); free(ws->dist); free(ws->parent); free(ws->queue);
+    *ws = (AiWorkspace){ 0 };
+}
+
+static bool is_blocked(const AiWorkspace *ws, int x, int y) {
+    if (x < 0 || y < 0 || x >= ws->w || y >= ws->h) return true;
+    return ws->blocked[y * ws->w + x] != 0;
+}
+
+static void mark_snake_blocked(AiWorkspace *ws, const Snake *s, int count) {
+    for (int i = 0; i < count; i++) {
+        Point p = s->segments[i];
+        if (p.x >= 0 && p.y >= 0 && p.x < ws->w && p.y < ws->h) ws->blocked[p.y * ws->w + p.x] = 1;
+    }
+}
+
+/* Walls, obstacles and every snake body. Our own tail is free: it moves away. */
+static void build_blocked_map(const GameState *state, int self_idx, AiWorkspace *ws) {
+    for (int y = 0; y < ws->h; y++) {
+        for (int x = 0; x < ws->w; x++) {
+            CellType c = state->map.grid[y][x];
+            ws->blocked[y * ws->w + x] = (c == CELL_WALL || c == CELL_OBSTACLE);
+        }
+    }
+    if (state->player.alive) mark_snake_blocked(ws, &state->player, state->player.length);
+    for (int a = 0; a < state->active_ai_count; a++) {
+        const Snake *o = &state->ai_snakes[a];
+        if (!o->alive) continue;
+        mark_snake_blocked(ws, o, (a == self_idx) ? o->length - 1 : o->length);
+    }
+}
+
+/* Breadth-first search over the whole board from `start`. */
+static void bfs_all(AiWorkspace *ws, Point start) {
+    for (int i = 0; i < ws->cap; i++) ws->dist[i] = -1;
+
+    int head = 0, tail = 0;
+    ws->dist[start.y * ws->w + start.x] = 0;
+    ws->queue[tail++] = start;
+
+    while (head < tail) {
+        Point cur = ws->queue[head++];
+        int cur_d = ws->dist[cur.y * ws->w + cur.x];
+        for (int i = 0; i < 4; i++) {
+            int dx, dy;
+            snake_dir_delta(ALL_DIRS[i], &dx, &dy);
+            int nx = cur.x + dx, ny = cur.y + dy;
+            if (is_blocked(ws, nx, ny)) continue;
+            int idx = ny * ws->w + nx;
+            if (ws->dist[idx] != -1) continue;
+            ws->dist[idx] = cur_d + 1;
+            ws->parent[idx] = cur;
+            ws->queue[tail++] = (Point){ nx, ny };
+        }
+    }
+}
+
+/* After bfs_all: distance to `target` and the first move of the shortest path. */
+static int first_step_to(const AiWorkspace *ws, Point start, Point target, Direction *out_dir) {
+    if (target.x < 0 || target.y < 0 || target.x >= ws->w || target.y >= ws->h) return -1;
+    int d = ws->dist[target.y * ws->w + target.x];
+    if (d <= 0) return -1;
+
+    Point step = target;
+    while (ws->parent[step.y * ws->w + step.x].x != start.x ||
+           ws->parent[step.y * ws->w + step.x].y != start.y)
+        step = ws->parent[step.y * ws->w + step.x];
+
+    if (step.y < start.y) *out_dir = DIR_UP;
+    else if (step.y > start.y) *out_dir = DIR_DOWN;
+    else if (step.x < start.x) *out_dir = DIR_LEFT;
+    else *out_dir = DIR_RIGHT;
+    return d;
+}
+
+/* Count free cells reachable from (sx,sy), stopping at max_cells. */
+static int flood_fill_count(AiWorkspace *ws, int sx, int sy, int max_cells) {
+    if (is_blocked(ws, sx, sy)) return 0;
+    memset(ws->visited, 0, (size_t)ws->cap);
+
+    int head = 0, tail = 0, count = 0;
+    ws->visited[sy * ws->w + sx] = 1;
+    ws->queue[tail++] = (Point){ sx, sy };
+
+    while (head < tail && count < max_cells) {
+        Point cur = ws->queue[head++];
+        count++;
+        for (int i = 0; i < 4; i++) {
+            int dx, dy;
+            snake_dir_delta(ALL_DIRS[i], &dx, &dy);
+            int nx = cur.x + dx, ny = cur.y + dy;
+            if (is_blocked(ws, nx, ny)) continue;
+            int idx = ny * ws->w + nx;
+            if (ws->visited[idx]) continue;
+            ws->visited[idx] = 1;
+            ws->queue[tail++] = (Point){ nx, ny };
+        }
+    }
+    return count;
+}
+
+/* Nearest reachable food (any number of foods can be on the map). */
+static int nearest_food_step(const GameState *state, const AiWorkspace *ws, Point head, Direction *out_dir) {
+    int best_i = -1, best_d = -1;
+    for (int i = 0; i < state->map.food_count; i++) {
+        Point f = state->map.foods[i].pos;
+        if (f.x < 0 || f.y < 0 || f.x >= ws->w || f.y >= ws->h) continue;
+        int d = ws->dist[f.y * ws->w + f.x];
+        if (d > 0 && (best_d < 0 || d < best_d)) { best_d = d; best_i = i; }
+    }
+    if (best_i < 0) return -1;
+    return first_step_to(ws, head, state->map.foods[best_i].pos, out_dir);
+}
+
+static Direction choose_ai_direction(const GameState *state, int self_idx, const Snake *ai,
+                                     AiWorkspace *ws) {
+    int level = state->current_level;
+    Point head = ai->segments[0];
+
+    build_blocked_map(state, self_idx, ws);
+    bfs_all(ws, head);
+
+    /* 1) head towards food (level 1+), and towards a nearby booster (level 2+). */
+    Direction chosen = ai->dir;
+    bool found = false;
+
+    {
+        Direction d;
+        if (nearest_food_step(state, ws, head, &d) > 0 && !snake_is_opposite(ai->dir, d)) {
+            chosen = d;
+            found = true;
+        }
+    }
+    if (level >= 2 && state->booster.active) {
+        Direction d;
+        int bd = first_step_to(ws, head, state->booster.pos, &d);
+        if (bd > 0 && !snake_is_opposite(ai->dir, d) && (!found || bd <= 5)) {
+            chosen = d;
+            found = true;
+        }
+    }
+
+    /* 2) level 1 AI is a bit clumsy: 15% of the time it wanders randomly. */
+    if (level == 1 && (rand() % 100) < 15) {
+        Direction cand[4];
+        int n = 0;
+        for (int i = 0; i < 4; i++) {
+            int dx, dy;
+            if (snake_is_opposite(ai->dir, ALL_DIRS[i])) continue;
+            snake_dir_delta(ALL_DIRS[i], &dx, &dy);
+            if (!is_blocked(ws, head.x + dx, head.y + dy)) cand[n++] = ALL_DIRS[i];
+        }
+        if (n > 0) return cand[rand() % n];
+    }
+
+    /* 3) accept the choice if it is safe (level 3 also demands enough room to live). */
+    int cdx, cdy;
+    snake_dir_delta(chosen, &cdx, &cdy);
+    bool valid = !snake_is_opposite(ai->dir, chosen) && !is_blocked(ws, head.x + cdx, head.y + cdy);
+    int space_needed = (level >= 3) ? ai->length : 1;
+    int space = valid ? flood_fill_count(ws, head.x + cdx, head.y + cdy, space_needed + 4) : 0;
+    if (valid && (level < 3 || space >= space_needed)) return chosen;
+
+    /* 4) otherwise take the neighbour with the most open space. */
+    int best_space = -1;
+    Direction best = ai->dir;
+    for (int i = 0; i < 4; i++) {
+        int dx, dy;
+        if (snake_is_opposite(ai->dir, ALL_DIRS[i])) continue;
+        snake_dir_delta(ALL_DIRS[i], &dx, &dy);
+        if (is_blocked(ws, head.x + dx, head.y + dy)) continue;
+        int s = flood_fill_count(ws, head.x + dx, head.y + dy, ai->length + 8);
+        if (s > best_space) { best_space = s; best = ALL_DIRS[i]; }
+    }
+    return best;
+}
+
+void ai_snake_eliminate(GameState *state, int idx) {
+    Snake *ai = &state->ai_snakes[idx];
+    if (!ai->alive) return;
+    if (state->mode == MODE_ENDLESS) snake_drop_as_food(state, ai);   /* body becomes energy points */
+    ai->alive = false;
+    ai->respawn_timer = 0.0f;      /* starts the fade-out, then the respawn cooldown */
+    ai->progress = 1.0f;           /* frozen at its last cell while it fades */
+    snake_hold(ai);
+}
+
+/* Crash handling: an AI with an Extra Life survives (and stays put this tick). */
+static void ai_crash(GameState *state, int idx) {
+    Snake *ai = &state->ai_snakes[idx];
+    if (ai->lives > 1) ai->lives -= 1;
+    else ai_snake_eliminate(state, idx);
+}
+
+static bool hits_other_ai(const GameState *state, int self_idx, Point p) {
+    for (int a = 0; a < state->active_ai_count; a++) {
+        if (a == self_idx || !state->ai_snakes[a].alive) continue;
+        const Snake *o = &state->ai_snakes[a];
+        for (int i = 0; i < o->length; i++)
+            if (o->segments[i].x == p.x && o->segments[i].y == p.y) return true;
+    }
+    return false;
+}
+
+void ai_snake_update(GameState *state, float dt) {
+    if (!state || state->screen != SCREEN_PLAYING) return;
+
+    AiWorkspace ws = { 0 };
+    bool ws_ready = false;
+
+    for (int a = 0; a < state->active_ai_count; a++) {
+        Snake *ai = &state->ai_snakes[a];
+        if (!ai->alive) continue;
+
+        /* Each AI advances its OWN animation phase; this is what the renderer uses. */
+        ai->progress += dt / snake_step_interval(ai, state->current_level, true);
+        if (ai->progress < 1.0f) continue;
+        ai->progress -= 1.0f;
+        if (ai->progress > 0.99f) ai->progress = 0.99f;
+
+        snake_hold(ai);
+        if (!ws_ready) ws_ready = ws_init(&ws, state->map.width, state->map.height);
+        if (!ws_ready) continue;                       /* out of memory: skip this move */
+
+        ai->dir = choose_ai_direction(state, a, ai, &ws);
+        int dx, dy;
+        snake_dir_delta(ai->dir, &dx, &dy);
+        Point nh = { ai->segments[0].x + dx, ai->segments[0].y + dy };
+
+        bool crash = !map_is_inside(&state->map, nh.x, nh.y) ||
+                     state->map.grid[nh.y][nh.x] == CELL_WALL ||
+                     state->map.grid[nh.y][nh.x] == CELL_OBSTACLE;
+        for (int i = 0; !crash && i < ai->length - 1; i++)         /* itself */
+            crash = (ai->segments[i].x == nh.x && ai->segments[i].y == nh.y);
+        for (int i = 0; !crash && state->player.alive && i < state->player.length; i++)   /* the player */
+            crash = (state->player.segments[i].x == nh.x && state->player.segments[i].y == nh.y);
+        if (!crash) crash = hits_other_ai(state, a, nh);           /* the other AI */
+
+        if (crash) { ai_crash(state, a); continue; }
+
+        int food_idx = map_food_index_at(&state->map, nh.x, nh.y);
+        bool ate_food = (food_idx >= 0);
+        FoodType food_type = ate_food ? state->map.foods[food_idx].type : FOOD_NORMAL;
+        bool ate_booster = state->booster.active && nh.x == state->booster.pos.x && nh.y == state->booster.pos.y;
+
+        if (ate_food) map_remove_food(&state->map, food_idx);
+        snake_advance(ai, nh, ate_food);
+
+        if (ate_food) {
+            booster_apply_food(ai, food_type);         /* AI also gets gold / red food effects */
+            snake_ensure_food(state);
+            snake_check_board_full(state);             /* endless mode only */
+        }
+        if (ate_booster) booster_collect(state, ai);
+        if (state->screen != SCREEN_PLAYING) break;    /* board filled: stop updating */
+    }
+
+    if (ws_ready) ws_free(&ws);
+}
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\src\booster.c ==========
+
+/*
+ * booster.c - Speed Booster / Size Reducer / Extra Life.
+ * The booster TYPE is chosen with rand() when the item spawns on the map.
+ */
+#include <stdlib.h>
+#include "booster.h"
+#include "map.h"
+
+static BoosterType roll_random_booster_type(void) {
+    int r = rand() % 3;
+    if (r == 0) return BOOSTER_SPEED;
+    if (r == 1) return BOOSTER_SIZE_REDUCE;
+    return BOOSTER_EXTRA_LIFE;
+}
+
+static void tick_speed(Snake *s, float dt) {
+    if (s->speed_timer > 0.0f) {
+        s->speed_timer -= dt;
+        if (s->speed_timer < 0.0f) s->speed_timer = 0.0f;
+    }
+}
+
+void booster_update(GameState *state, float dt) {
+    if (!state || state->screen != SCREEN_PLAYING) return;
+
+    tick_speed(&state->player, dt);
+    for (int a = 0; a < state->active_ai_count; a++) tick_speed(&state->ai_snakes[a], dt);
+
+    BoosterManager *b = &state->booster;
+    if (b->active) return;
+
+    b->spawn_timer += dt;
+    if (b->spawn_timer < BOOSTER_SPAWN_INTERVAL) return;
+    b->spawn_timer = 0.0f;
+
+    map_sync_state(state);                  /* so we never spawn on top of a snake */
+    Point pos;
+    if (map_spawn_booster_pos(&state->map, &pos)) {
+        b->pos = pos;
+        b->active = true;
+        b->spawned_type = roll_random_booster_type();
+    }
+}
+
+void booster_collect(GameState *state, Snake *snake) {
+    if (!state || !snake) return;
+
+    BoosterType type = state->booster.spawned_type;
+    state->booster.active = false;
+    state->booster.spawned_type = BOOSTER_NONE;
+
+    if (type == BOOSTER_SPEED) {
+        snake->speed_timer = SPEED_BOOST_DURATION;
+    } else if (type == BOOSTER_SIZE_REDUCE) {
+        int reduced = snake->length - SIZE_REDUCE_AMOUNT;
+        snake->length = (reduced < MIN_SNAKE_LENGTH) ? MIN_SNAKE_LENGTH : reduced;
+    } else if (type == BOOSTER_EXTRA_LIFE) {
+        if (snake->lives < MAX_LIVES) snake->lives += 1;
+    }
+}
+
+void booster_apply_food(Snake *snake, FoodType type) {
+    if (!snake) return;
+    if (type == FOOD_SPEED) {
+        if (snake->speed_timer < SPECIAL_SPEED_DURATION) snake->speed_timer = SPECIAL_SPEED_DURATION;
+    } else if (type == FOOD_LIFE) {
+        if (snake->lives < MAX_LIVES) snake->lives += 1;
+    }
+}
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\src\main.c ==========
+
+/*
+ * main.c - window, main loop and high-score file.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "raylib.h"
+#include "game_types.h"
+#include "map.h"
+#include "snake.h"
+#include "booster.h"
+#include "ai_snake.h"
+#include "render.h"
+
+#if defined(_WIN32)
+#define Rectangle WinRect_
+#define CloseWindow WinCloseWindow_
+#define ShowCursor WinShowCursor_
+#define LoadImage WinLoadImage_
+#define DrawText WinDrawText_
+#define DrawTextEx WinDrawTextEx_
+#define PlaySound WinPlaySound_
+#include <windows.h>
+#undef Rectangle
+#undef CloseWindow
+#undef ShowCursor
+#undef LoadImage
+#undef DrawText
+#undef DrawTextEx
+#undef PlaySound
+#endif
+
+#define HIGHSCORE_FILE "highscore.dat"
+#define WINDOW_W 1100
+#define WINDOW_H 720
+
+static void disable_window_ime(void) {
+#if defined(_WIN32)
+    HWND hwnd = (HWND)GetWindowHandle();
+    if (hwnd) {
+        typedef HIMC (WINAPI *ImmAssociateContextFn)(HWND, HIMC);
+        HMODULE imm = LoadLibraryA("imm32.dll");
+        if (imm) {
+            FARPROC raw = GetProcAddress(imm, "ImmAssociateContext");
+            if (raw) {
+                ImmAssociateContextFn fn;
+                memcpy(&fn, &raw, sizeof(fn));
+                fn(hwnd, NULL);
+            }
+        }
+    }
+#endif
+}
+
+static int load_high_score(void) {
+    FILE *fp = fopen(HIGHSCORE_FILE, "rb");
+    if (!fp) return 0;
+    int hs = 0;
+    if (fread(&hs, sizeof(int), 1, fp) != 1 || hs < 0) hs = 0;
+    fclose(fp);
+    return hs;
+}
+
+static void save_high_score(int hs) {
+    FILE *fp = fopen(HIGHSCORE_FILE, "wb");
+    if (!fp) return;
+    if (hs < 0) hs = 0;
+    fwrite(&hs, sizeof(int), 1, fp);
+    fclose(fp);
+}
+
+static bool start_new_session(GameState *state, int width, int height, int level, bool keep_progress) {
+    if (width < MIN_MAP_SIZE) width = MIN_MAP_SIZE;
+    if (height < MIN_MAP_SIZE) height = MIN_MAP_SIZE;
+    if (!map_init(&state->map, width, height)) return false;
+
+    snake_init_for_level(state, level, keep_progress);
+    state->screen = SCREEN_PLAYING;
+    return true;
+}
+
+static void apply_menu_action(GameState *state, MenuAction action, int input_w, int input_h, bool *quit) {
+    if (action == MENU_ACTION_START_GAME) {
+        start_new_session(state, input_w, input_h, 1, false);
+    } else if (action == MENU_ACTION_RESTART) {
+        int w = (state->map.width >= MIN_MAP_SIZE) ? state->map.width : input_w;
+        int h = (state->map.height >= MIN_MAP_SIZE) ? state->map.height : input_h;
+        start_new_session(state, w, h, 1, false);
+    } else if (action == MENU_ACTION_NEXT_LEVEL) {
+        int next = state->current_level + 1;
+        if (next > MAX_LEVELS) next = MAX_LEVELS;
+        start_new_session(state, state->map.width, state->map.height, next, true);
+    } else if (action == MENU_ACTION_BACK_TO_MENU) {
+        state->screen = SCREEN_MENU;
+    } else if (action == MENU_ACTION_QUIT) {
+        *quit = true;
+    }
+}
+
+static int count_alive_ai(const GameState *state) {
+    int n = 0;
+    for (int i = 0; i < state->active_ai_count; i++)
+        if (state->ai_snakes[i].alive) n++;
+    return n;
+}
+
+static void compute_board_layout(const GameState *state, int sw, int sh, int *ox, int *oy, int *cs) {
+    int top_bar_h = 68;
+    int avail_w = sw - 40, avail_h = sh - top_bar_h - 30;
+    if (avail_w < 100) avail_w = 100;
+    if (avail_h < 100) avail_h = 100;
+    int cell = avail_w / state->map.width;
+    if (avail_h / state->map.height < cell) cell = avail_h / state->map.height;
+    if (cell < 4) cell = 4;
+    *cs = cell;
+    *ox = (sw - state->map.width * cell) / 2;
+    *oy = top_bar_h + (avail_h - state->map.height * cell) / 2;
+}
+
+static void update_playing(GameState *state, RenderAudio *audio, float dt) {
+    int prev_score = state->score;
+    int prev_lives = state->player.lives;
+    float prev_speed = state->player.speed_timer;
+    int prev_ai_alive = count_alive_ai(state);
+    bool prev_player_alive = state->player.alive;
+
+    int ox = 0, oy = 0, cs = 20;
+    if (state->map.grid && state->map.width > 0 && state->map.height > 0) {
+        compute_board_layout(state, GetScreenWidth(), GetScreenHeight(), &ox, &oy, &cs);
+    }
+
+    snake_handle_player_input(&state->player, ox, oy, cs);
+    snake_step_player(state, dt);
+    ai_snake_update(state, dt);
+    booster_update(state, dt);
+    snake_update_timers(state, dt);
+    map_sync_state(state);
+
+    if (state->score > prev_score) render_play_eat(audio);
+    if (state->player.speed_timer > prev_speed || state->player.lives > prev_lives) render_play_booster(audio);
+    if (state->player.lives < prev_lives && state->player.alive) render_play_shield(audio);
+    if (count_alive_ai(state) < prev_ai_alive) render_play_ai_down(audio);
+    if (prev_player_alive && !state->player.alive && state->mode == MODE_ENDLESS) render_play_lose(audio);
+}
+
+static void play_screen_change_sound(GameScreenState from, GameScreenState to, RenderAudio *audio) {
+    if (from == to) return;
+    if (to == SCREEN_LEVEL_CLEAR || to == SCREEN_VICTORY) render_play_win(audio);
+    else if (to == SCREEN_GAME_OVER) render_play_lose(audio);
+}
+
+int main(void) {
+    srand((unsigned int)time(NULL));
+
+    GameState state = { 0 };
+    state.screen = SCREEN_MENU;
+    state.mode = MODE_CLASSIC;
+    state.current_level = 1;
+    state.high_score = load_high_score();
+
+    state.setup_w[MODE_CLASSIC] = DEFAULT_MAP_WIDTH;
+    state.setup_h[MODE_CLASSIC] = DEFAULT_MAP_HEIGHT;
+    state.setup_w[MODE_ENDLESS] = ENDLESS_DEFAULT_WIDTH;
+    state.setup_h[MODE_ENDLESS] = ENDLESS_DEFAULT_HEIGHT;
+    int input_w = state.setup_w[state.mode], input_h = state.setup_h[state.mode], active_field = 0;
+
+    SetConfigFlags(FLAG_VSYNC_HINT | FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
+    InitWindow(WINDOW_W, WINDOW_H, "Neon Arena: Snake vs. AI");
+    disable_window_ime();
+    SetWindowMinSize(640, 480);
+    SetExitKey(KEY_NULL);
+    SetTargetFPS(240);
+
+    RenderAudio audio = { 0 };
+    render_audio_init(&audio);
+
+    bool should_quit = false;
+    while (!WindowShouldClose() && !should_quit) {
+        disable_window_ime();
+        float dt = GetFrameTime();
+        if (dt > 0.05f) dt = 0.05f;
+
+        GameScreenState prev_screen = state.screen;
+        MenuAction action = render_update_menu_input(&state, &input_w, &input_h, &active_field);
+        apply_menu_action(&state, action, input_w, input_h, &should_quit);
+
+        if (state.screen == SCREEN_PLAYING) update_playing(&state, &audio, dt);
+        play_screen_change_sound(prev_screen, state.screen, &audio);
+        render_audio_update(&audio, state.screen == SCREEN_PLAYING);
+
+        BeginDrawing();
+        render_draw_frame(&state, &audio, input_w, input_h, active_field);
+        EndDrawing();
+    }
+
+    save_high_score(state.high_score);
+    map_free(&state.map);
+    render_audio_free(&audio);
+    CloseWindow();
+    return 0;
+}
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\src\map.c ==========
+
+/*
+ * map.c - the dynamic 2D grid, obstacles and random spawn helpers.
+ * The grid is a CellType** built with malloc/calloc (no globals anywhere).
+ */
+#include <stdlib.h>
+#include "map.h"
+
+static bool is_in_safe_zone(int x, int y, Point center, int radius) {
+    return (abs(x - center.x) + abs(y - center.y)) <= radius;
+}
+
+/* Border = wall, inside = empty. Shared by map_init and map_generate_obstacles. */
+static void reset_grid(GameMap *map) {
+    for (int y = 0; y < map->height; y++) {
+        for (int x = 0; x < map->width; x++) {
+            bool border = (x == 0 || y == 0 || x == map->width - 1 || y == map->height - 1);
+            map->grid[y][x] = border ? CELL_WALL : CELL_EMPTY;
+        }
+    }
+}
+
+bool map_init(GameMap *map, int width, int height) {
+    if (!map) return false;
+    if (width < MIN_MAP_SIZE || height < MIN_MAP_SIZE) return false;
+
+    map_free(map);   /* safe to call again for a new session */
+
+    map->grid = (CellType **)malloc((size_t)height * sizeof(CellType *));
+    if (!map->grid) return false;
+    map->food_cap = width * height;
+    map->foods = (FoodItem *)calloc((size_t)map->food_cap, sizeof(FoodItem));
+    if (!map->foods) { free(map->grid); map->grid = NULL; return false; }
+
+    for (int y = 0; y < height; y++) {
+        map->grid[y] = (CellType *)calloc((size_t)width, sizeof(CellType));
+        if (!map->grid[y]) {                       /* roll back on failure */
+            for (int prev = 0; prev < y; prev++) free(map->grid[prev]);
+            free(map->grid);
+            free(map->foods);
+            map->grid = NULL;
+            map->foods = NULL;
+            return false;
+        }
+    }
+
+    map->width = width;
+    map->height = height;
+    map->food_count = 0;
+    reset_grid(map);
+    return true;
+}
+
+void map_free(GameMap *map) {
+    if (!map) return;
+    if (map->grid) {
+        for (int y = 0; y < map->height; y++) free(map->grid[y]);
+        free(map->grid);
+        map->grid = NULL;
+    }
+    free(map->foods);
+    map->foods = NULL;
+    map->food_count = 0;
+    map->food_cap = 0;
+    map->width = 0;
+    map->height = 0;
+}
+
+void map_generate_obstacles(GameMap *map, float obstacle_ratio, Point player_spawn,
+                            Point ai_spawn, int safe_radius) {
+    if (!map || !map->grid) return;
+    reset_grid(map);
+    if (obstacle_ratio <= 0.0f) return;
+
+    int inner_w = map->width - 2;
+    int inner_h = map->height - 2;
+    if (inner_w <= 0 || inner_h <= 0) return;
+
+    int target = (int)((float)(inner_w * inner_h) * obstacle_ratio);
+    int placed = 0, attempts = 0, max_attempts = inner_w * inner_h * 10;
+
+    while (placed < target && attempts < max_attempts) {
+        int rx = 1 + (rand() % inner_w);            /* positions come from rand() */
+        int ry = 1 + (rand() % inner_h);
+        attempts++;
+        if (map->grid[ry][rx] != CELL_EMPTY) continue;
+        if (is_in_safe_zone(rx, ry, player_spawn, safe_radius)) continue;
+        if (is_in_safe_zone(rx, ry, ai_spawn, safe_radius)) continue;
+        map->grid[ry][rx] = CELL_OBSTACLE;
+        placed++;
+    }
+}
+
+void map_clear_dynamic_entities(GameMap *map) {
+    if (!map || !map->grid) return;
+    for (int y = 1; y < map->height - 1; y++) {
+        for (int x = 1; x < map->width - 1; x++) {
+            CellType c = map->grid[y][x];
+            if (c != CELL_WALL && c != CELL_OBSTACLE) map->grid[y][x] = CELL_EMPTY;
+        }
+    }
+}
+
+static void mark_snake(GameMap *map, const Snake *s, CellType head, CellType body) {
+    if (!s || !s->alive) return;
+    for (int i = s->length - 1; i >= 0; i--) {
+        Point p = s->segments[i];
+        if (map_is_inside(map, p.x, p.y)) map->grid[p.y][p.x] = (i == 0) ? head : body;
+    }
+}
+
+void map_sync_entities(GameMap *map, const Snake *player, const Snake *ai_snakes, int ai_count,
+                       const BoosterManager *booster) {
+    if (!map || !map->grid) return;
+    map_clear_dynamic_entities(map);
+
+    for (int i = 0; i < map->food_count; i++) {
+        Point f = map->foods[i].pos;
+        if (map_is_inside(map, f.x, f.y) && map->grid[f.y][f.x] == CELL_EMPTY)
+            map->grid[f.y][f.x] = CELL_FOOD;
+    }
+
+    if (booster && booster->active && map_is_inside(map, booster->pos.x, booster->pos.y) &&
+        map->grid[booster->pos.y][booster->pos.x] == CELL_EMPTY)
+        map->grid[booster->pos.y][booster->pos.x] = CELL_BOOSTER;
+
+    mark_snake(map, player, CELL_PLAYER_HEAD, CELL_PLAYER_BODY);
+    for (int a = 0; a < ai_count; a++)
+        mark_snake(map, &ai_snakes[a], CELL_AI_HEAD, CELL_AI_BODY);
+}
+
+void map_sync_state(GameState *state) {
+    if (!state) return;
+    map_sync_entities(&state->map, &state->player, state->ai_snakes, state->active_ai_count,
+                      &state->booster);
+}
+
+/* Scan from a random start so the pick is uniform-ish yet always finds a cell. */
+static bool pick_random_empty_cell(const GameMap *map, Point *out_pos) {
+    if (!map || !map->grid || !out_pos) return false;
+    int inner_w = map->width - 2, inner_h = map->height - 2;
+    if (inner_w <= 0 || inner_h <= 0) return false;
+
+    int total = inner_w * inner_h;
+    int start = rand() % total;
+    for (int offset = 0; offset < total; offset++) {
+        int idx = (start + offset) % total;
+        int x = 1 + (idx % inner_w), y = 1 + (idx / inner_w);
+        if (map->grid[y][x] == CELL_EMPTY) { *out_pos = (Point){ x, y }; return true; }
+    }
+    return false;
+}
+
+int map_food_index_at(const GameMap *map, int x, int y) {
+    if (!map || !map->foods) return -1;
+    for (int i = 0; i < map->food_count; i++)
+        if (map->foods[i].pos.x == x && map->foods[i].pos.y == y) return i;
+    return -1;
+}
+
+bool map_add_food(GameMap *map, Point pos, FoodType type) {
+    if (!map || !map->foods || !map_is_inside(map, pos.x, pos.y)) return false;
+    if (map->food_count >= map->food_cap) return false;
+    if (map_food_index_at(map, pos.x, pos.y) >= 0) return false;      /* one food per cell */
+    map->foods[map->food_count++] = (FoodItem){ pos, type };
+    return true;
+}
+
+void map_remove_food(GameMap *map, int index) {
+    if (!map || index < 0 || index >= map->food_count) return;
+    map->foods[index] = map->foods[map->food_count - 1];             /* swap-remove, O(1) */
+    map->food_count--;
+}
+
+bool map_spawn_food(GameMap *map, FoodType type, Point *out_pos) {
+    Point pos;
+    if (!pick_random_empty_cell(map, &pos)) return false;
+    if (!map_add_food(map, pos, type)) return false;
+    map->grid[pos.y][pos.x] = CELL_FOOD;
+    if (out_pos) *out_pos = pos;
+    return true;
+}
+
+bool map_spawn_booster_pos(const GameMap *map, Point *out_pos) {
+    return pick_random_empty_cell(map, out_pos);
+}
+
+bool map_is_inside(const GameMap *map, int x, int y) {
+    return map && x >= 0 && x < map->width && y >= 0 && y < map->height;
+}
+
+bool map_is_walkable_for_snake(const GameMap *map, int x, int y) {
+    if (!map || !map->grid || !map_is_inside(map, x, y)) return false;
+    CellType c = map->grid[y][x];
+    return (c == CELL_EMPTY || c == CELL_FOOD || c == CELL_BOOSTER);
+}
+
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\src\render.c ==========
+
+/*
+ * render.c - drawing, menu input and audio.
+ *
+ * [AI-assisted: Claude (Anthropic), Dec 2026 - snake drawing + board drawing.
+ *  What changed: snakes are interpolated with their OWN progress via
+ *  snake_visual_pos(); dead AI fade out; the board is drawn with one rectangle
+ *  plus grid lines instead of 2 draw calls per cell. Audio loading falls back
+ *  to .wav / .mp3 and skips missing files. Syntax-checked against the raylib 5.5
+ *  headers with -Wall -Wextra -pedantic; the team must run the game and review it.]
+ */
+#include <stdio.h>
+#include <math.h>
+#include "raylib.h"
+#include "render.h"
+#include "snake.h"
+#include "map.h"
+
+/* ------------------------------------------------------------------- audio */
+
+static Sound try_load_sound(const char *path, bool *ok) {
+    Sound empty = { 0 };
+    *ok = false;
+    if (!FileExists(path)) return empty;
+    Sound s = LoadSound(path);
+    if (s.frameCount == 0) return empty;
+    *ok = true;
+    return s;
+}
+
+static const char *first_existing(const char *a, const char *b, const char *c) {
+    if (FileExists(a)) return a;
+    if (FileExists(b)) return b;
+    if (FileExists(c)) return c;
+    return NULL;
+}
+
+void render_audio_init(RenderAudio *audio) {
+    if (!audio) return;
+    *audio = (RenderAudio){ 0 };
+    InitAudioDevice();
+    audio->audio_ready = IsAudioDeviceReady();
+    if (!audio->audio_ready) return;
+
+    const char *bgm_path = first_existing("assets/bgm.ogg", "assets/bgm.wav", "assets/bgm.mp3");
+    if (bgm_path) {
+        audio->bgm = LoadMusicStream(bgm_path);
+        audio->has_bgm = (audio->bgm.frameCount > 0);
+        if (audio->has_bgm) {
+            audio->bgm.looping = true;
+            SetMusicVolume(audio->bgm, 0.35f);
+            PlayMusicStream(audio->bgm);
+        }
+    }
+    audio->sfx_eat     = try_load_sound("assets/eat.wav", &audio->has_eat);
+    audio->sfx_booster = try_load_sound("assets/booster.wav", &audio->has_booster);
+    audio->sfx_shield  = try_load_sound("assets/shield.wav", &audio->has_shield);
+    audio->sfx_ai_down = try_load_sound("assets/ai_down.wav", &audio->has_ai_down);
+    audio->sfx_win     = try_load_sound("assets/win.wav", &audio->has_win);
+    audio->sfx_lose    = try_load_sound("assets/lose.wav", &audio->has_lose);
+}
+
+void render_audio_free(RenderAudio *audio) {
+    if (!audio || !audio->audio_ready) return;
+    if (audio->has_bgm) UnloadMusicStream(audio->bgm);
+    if (audio->has_eat) UnloadSound(audio->sfx_eat);
+    if (audio->has_booster) UnloadSound(audio->sfx_booster);
+    if (audio->has_shield) UnloadSound(audio->sfx_shield);
+    if (audio->has_ai_down) UnloadSound(audio->sfx_ai_down);
+    if (audio->has_win) UnloadSound(audio->sfx_win);
+    if (audio->has_lose) UnloadSound(audio->sfx_lose);
+    CloseAudioDevice();
+    *audio = (RenderAudio){ 0 };
+}
+
+void render_audio_update(RenderAudio *audio, bool playing) {
+    if (!audio || !audio->audio_ready || !audio->has_bgm) return;
+    UpdateMusicStream(audio->bgm);                     /* must be called every frame */
+    SetMusicVolume(audio->bgm, playing ? 0.35f : 0.15f);
+}
+
+void render_play_eat(RenderAudio *a)     { if (a && a->audio_ready && a->has_eat) PlaySound(a->sfx_eat); }
+void render_play_booster(RenderAudio *a) { if (a && a->audio_ready && a->has_booster) PlaySound(a->sfx_booster); }
+void render_play_shield(RenderAudio *a)  { if (a && a->audio_ready && a->has_shield) PlaySound(a->sfx_shield); }
+void render_play_ai_down(RenderAudio *a) { if (a && a->audio_ready && a->has_ai_down) PlaySound(a->sfx_ai_down); }
+void render_play_win(RenderAudio *a)     { if (a && a->audio_ready && a->has_win) PlaySound(a->sfx_win); }
+void render_play_lose(RenderAudio *a)    { if (a && a->audio_ready && a->has_lose) PlaySound(a->sfx_lose); }
+
+/* ------------------------------------------------------------- menu input */
+
+/* Largest map the menu accepts for each mode. */
+static void mode_limits(GameMode mode, int *max_w, int *max_h) {
+    *max_w = (mode == MODE_ENDLESS) ? ENDLESS_MAX_WIDTH : MAX_MAP_SIZE;
+    *max_h = (mode == MODE_ENDLESS) ? ENDLESS_MAX_HEIGHT : MAX_MAP_SIZE;
+}
+
+static void adjust_dimension(int *val, int delta, int max_val) {
+    int next = *val + delta;
+    if (next < MIN_MAP_SIZE) next = MIN_MAP_SIZE;
+    if (next > max_val) next = max_val;
+    *val = next;
+}
+
+/* Pressed now, or held long enough to auto-repeat (so big maps are quick to set up). */
+static bool key_step(int key) {
+    return IsKeyPressed(key) || IsKeyPressedRepeat(key);
+}
+
+MenuAction render_update_menu_input(GameState *state, int *input_w, int *input_h, int *active_field) {
+    if (!state) return MENU_ACTION_NONE;
+
+    if (state->screen == SCREEN_MENU) {
+        if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_Q)) return MENU_ACTION_QUIT;
+        if (IsKeyPressed(KEY_TAB)) *active_field = (*active_field == 0) ? 1 : 0;
+        int max_w, max_h;
+        if (IsKeyPressed(KEY_M)) {                    /* switch mode, keeping each mode's own map size */
+            state->setup_w[state->mode] = *input_w;
+            state->setup_h[state->mode] = *input_h;
+            state->mode = (state->mode == MODE_CLASSIC) ? MODE_ENDLESS : MODE_CLASSIC;
+            *input_w = state->setup_w[state->mode];
+            *input_h = state->setup_h[state->mode];
+        }
+        mode_limits(state->mode, &max_w, &max_h);
+        int *target = (*active_field == 0) ? input_w : input_h;
+        int max_val = (*active_field == 0) ? max_w : max_h;
+        int step = (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) ? 5 : 1;   /* SHIFT = big steps */
+        if (key_step(KEY_UP) || key_step(KEY_W) || key_step(KEY_RIGHT) || key_step(KEY_D))
+            adjust_dimension(target, step, max_val);
+        if (key_step(KEY_DOWN) || key_step(KEY_S) || key_step(KEY_LEFT) || key_step(KEY_A))
+            adjust_dimension(target, -step, max_val);
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) return MENU_ACTION_START_GAME;
+        return MENU_ACTION_NONE;
+    }
+
+    /* Leave-game dialog: Q or ESC while playing / paused (works in classic AND endless mode). */
+    if (state->screen == SCREEN_PLAYING || state->screen == SCREEN_PAUSED) {
+        if (IsKeyPressed(KEY_Q) || IsKeyPressed(KEY_ESCAPE)) {
+            state->screen = SCREEN_CONFIRM_QUIT;
+            return MENU_ACTION_NONE;
+        }
+    }
+    if (state->screen == SCREEN_CONFIRM_QUIT) {
+        if (IsKeyPressed(KEY_Y) || IsKeyPressed(KEY_ENTER)) return MENU_ACTION_QUIT;
+        if (IsKeyPressed(KEY_M)) return MENU_ACTION_BACK_TO_MENU;
+        if (IsKeyPressed(KEY_N) || IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_P)) state->screen = SCREEN_PLAYING;
+        return MENU_ACTION_NONE;
+    }
+
+    if (state->screen == SCREEN_PLAYING && IsKeyPressed(KEY_P)) {
+        state->screen = SCREEN_PAUSED;
+        return MENU_ACTION_NONE;
+    }
+    if (state->screen == SCREEN_PAUSED && IsKeyPressed(KEY_P)) {
+        state->screen = SCREEN_PLAYING;
+        return MENU_ACTION_NONE;
+    }
+
+    if (state->screen == SCREEN_LEVEL_CLEAR) {
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_N)) return MENU_ACTION_NEXT_LEVEL;
+        if (IsKeyPressed(KEY_R)) return MENU_ACTION_RESTART;
+        if (IsKeyPressed(KEY_M)) return MENU_ACTION_BACK_TO_MENU;
+        if (IsKeyPressed(KEY_Q) || IsKeyPressed(KEY_ESCAPE)) return MENU_ACTION_QUIT;
+    } else if (state->screen == SCREEN_GAME_OVER || state->screen == SCREEN_VICTORY) {
+        if (IsKeyPressed(KEY_R) || IsKeyPressed(KEY_ENTER)) return MENU_ACTION_RESTART;
+        if (IsKeyPressed(KEY_M)) return MENU_ACTION_BACK_TO_MENU;
+        if (IsKeyPressed(KEY_Q) || IsKeyPressed(KEY_ESCAPE)) return MENU_ACTION_QUIT;
+    }
+    return MENU_ACTION_NONE;
+}
+
+/* ----------------------------------------------------------------- drawing */
+
+static Vector2 snake_seg_center_px(const Snake *s, int idx, int ox, int oy, int cs) {
+    float fx, fy;
+    snake_visual_pos(s, idx, &fx, &fy);
+    return (Vector2){
+        (float)ox + (fx + 0.5f) * (float)cs,
+        (float)oy + (fy + 0.5f) * (float)cs
+    };
+}
+
+/*
+ * Draw one snake. Position of every segment comes from snake_visual_pos(), i.e.
+ * from THIS snake's own progress, so player and AI each glide smoothly.
+ * Adjacent segments are connected with a smooth stroke to avoid choppy blocks;
+ * a dead AI fades out over AI_DEATH_FADE_TIME.
+ */
+static void draw_snake(const Snake *s, int ox, int oy, int cs, Color head_col, Color body_col) {
+    if (!s || s->length <= 0) return;
+
+    float alpha = 1.0f;
+    if (!s->alive) {
+        alpha = 1.0f - s->respawn_timer / AI_DEATH_FADE_TIME;
+        if (alpha <= 0.0f) return;
+    } else if (s->invincible_timer > 0.0f) {
+        if (((int)(s->invincible_timer * 14.0f)) % 2 == 1) return;   /* blink while protected */
+    }
+
+    float body_r = (float)cs * 0.34f;
+    float head_r = (float)cs * 0.40f;
+    if (body_r < 2.0f) body_r = 2.0f;
+    if (head_r < 2.5f) head_r = 2.5f;
+
+    for (int i = s->length - 1; i > 0; i--) {
+        Vector2 p1 = snake_seg_center_px(s, i, ox, oy, cs);
+        Vector2 p2 = snake_seg_center_px(s, i - 1, ox, oy, cs);
+        if (fabsf(p1.x - p2.x) <= (float)cs * 2.5f && fabsf(p1.y - p2.y) <= (float)cs * 2.5f) {
+            DrawLineEx(p1, p2, body_r * 1.65f, Fade(body_col, alpha));
+        }
+    }
+
+    for (int i = s->length - 1; i >= 0; i--) {
+        Vector2 c = snake_seg_center_px(s, i, ox, oy, cs);
+        float r = (i == 0) ? head_r : body_r;
+        Color col = (i == 0) ? head_col : body_col;
+        DrawCircleV(c, r, Fade(col, alpha));
+
+        if (i == 0) {                                   /* two eyes, looking along dir */
+            float ex = 0.0f, ey = 0.0f;
+            if (s->dir == DIR_RIGHT) ex = r * 0.35f;
+            else if (s->dir == DIR_LEFT) ex = -r * 0.35f;
+            else if (s->dir == DIR_DOWN) ey = r * 0.35f;
+            else ey = -r * 0.35f;
+            float eye_r = r * 0.22f;
+            if (eye_r < 1.5f) eye_r = 1.5f;
+            DrawCircleV((Vector2){ c.x + ex - ey * 0.65f, c.y + ey - ex * 0.65f }, eye_r, Fade(WHITE, alpha));
+            DrawCircleV((Vector2){ c.x + ex + ey * 0.65f, c.y + ey + ex * 0.65f }, eye_r, Fade(WHITE, alpha));
+        }
+    }
+}
+
+static void draw_menu(const GameState *state, int input_w, int input_h, int active_field) {
+    DrawText("NEON ARENA: SNAKE VS. AI", 70, 45, 38, (Color){ 0, 240, 255, 255 });
+    DrawText("Pure C11 + Raylib 5.5 | Zero Globals | Dynamic Grid", 70, 92, 20, (Color){ 160, 180, 210, 255 });
+
+    DrawRectangle(70, 135, 520, 170, (Color){ 20, 28, 46, 255 });
+    DrawRectangleLines(70, 135, 520, 170, (Color){ 0, 200, 255, 180 });
+    int max_w, max_h;
+    mode_limits(state->mode, &max_w, &max_h);
+    char range_buf[96];
+    snprintf(range_buf, sizeof(range_buf), "Map Size Setup (width %d-%d, height %d-%d):",
+             MIN_MAP_SIZE, max_w, MIN_MAP_SIZE, max_h);
+    DrawText(range_buf, 92, 152, 22, RAYWHITE);
+
+    Color on = { 255, 220, 70, 255 };
+    char w_buf[32], h_buf[32];
+    snprintf(w_buf, sizeof(w_buf), "%s Width : %2d", (active_field == 0) ? ">" : " ", input_w);
+    snprintf(h_buf, sizeof(h_buf), "%s Height: %2d", (active_field == 1) ? ">" : " ", input_h);
+    DrawText(w_buf, 95, 192, 24, (active_field == 0) ? on : RAYWHITE);
+    DrawText(h_buf, 95, 228, 24, (active_field == 1) ? on : RAYWHITE);
+    DrawText("UP/DOWN or LEFT/RIGHT adjust (hold SHIFT: +-5), TAB switches field", 92, 272, 16, LIGHTGRAY);
+
+    bool endless = (state->mode == MODE_ENDLESS);
+    DrawRectangle(70, 320, 520, 110, (Color){ 20, 28, 46, 255 });
+    DrawRectangleLines(70, 320, 520, 110, endless ? (Color){ 255, 120, 220, 200 } : (Color){ 0, 200, 255, 180 });
+    DrawText(endless ? "Mode: ENDLESS   (press M to switch)" : "Mode: CLASSIC   (press M to switch)", 92, 335, 22,
+             endless ? (Color){ 255, 140, 230, 255 } : on);
+    if (endless) {
+        DrawText("You vs. 1 AI, no obstacles. Dead snakes drop energy points.", 92, 372, 17, LIGHTGRAY);
+        DrawText("They come back; the game ends when the board is full.", 92, 396, 17, LIGHTGRAY);
+    } else {
+        DrawText("3 levels, reach the target length. Rare special foods:", 92, 372, 17, LIGHTGRAY);
+        DrawText("gold = speed boost (2 s)    red = +1 life", 92, 396, 17, LIGHTGRAY);
+    }
+
+    DrawText("ENTER starts  |  WASD / Arrows move  |  P pause  |  Q / ESC leave", 70, 455, 19, (Color){ 120, 255, 190, 255 });
+    DrawText("Boosters: Speed Boost | Size Reduce | Extra Life  (pink ? item)", 70, 485, 19, (Color){ 255, 120, 220, 255 });
+}
+
+static void draw_board(const GameMap *map, int ox, int oy, int cs) {
+    int bw = map->width * cs, bh = map->height * cs;
+    Color line = { 32, 44, 70, 140 };
+
+    /* background + grid lines: (w+h) line calls instead of 2 calls per cell */
+    DrawRectangle(ox, oy, bw, bh, (Color){ 15, 21, 36, 255 });
+    for (int x = 0; x <= map->width; x++) DrawLine(ox + x * cs, oy, ox + x * cs, oy + bh, line);
+    for (int y = 0; y <= map->height; y++) DrawLine(ox, oy + y * cs, ox + bw, oy + y * cs, line);
+
+    for (int y = 0; y < map->height; y++) {
+        for (int x = 0; x < map->width; x++) {
+            CellType c = map->grid[y][x];
+            int px = ox + x * cs, py = oy + y * cs;
+            if (c == CELL_WALL) {
+                DrawRectangle(px, py, cs, cs, (Color){ 28, 42, 74, 255 });
+                DrawRectangleLines(px, py, cs, cs, (Color){ 0, 195, 255, 160 });
+            } else if (c == CELL_OBSTACLE) {
+                float pad = (float)cs * 0.14f;
+                DrawRectangleRounded((Rectangle){ (float)px + pad, (float)py + pad, (float)cs - pad * 2.0f,
+                                                  (float)cs - pad * 2.0f }, 0.25f, 6, (Color){ 255, 70, 110, 255 });
+            }
+        }
+    }
+}
+
+static void draw_pulse_item(Point p, int ox, int oy, int cs, float base, float amp, float speed, Color col) {
+    float rad = (float)cs * (base + amp * sinf((float)GetTime() * speed));
+    DrawCircleV((Vector2){ (float)(ox + p.x * cs) + (float)cs * 0.5f, (float)(oy + p.y * cs) + (float)cs * 0.5f },
+                rad, col);
+}
+
+/* Centered label on a cell (skipped when cells are too small to read). */
+static void draw_cell_label(Point p, int ox, int oy, int cs, const char *text, Color col) {
+    if (cs < 18) return;
+    int fs = cs / 2;
+    int tw = MeasureText(text, fs);
+    DrawText(text, ox + p.x * cs + (cs - tw) / 2, oy + p.y * cs + (cs - fs) / 2, fs, col);
+}
+
+/* Normal = green, speed = gold "S", life = red "+". Special foods are drawn a bit larger. */
+static void draw_food(const FoodItem *f, int ox, int oy, int cs) {
+    if (f->type == FOOD_SPEED) {
+        draw_pulse_item(f->pos, ox, oy, cs, 0.38f, 0.05f, 9.0f, (Color){ 255, 205, 40, 255 });
+        draw_cell_label(f->pos, ox, oy, cs, "S", (Color){ 60, 40, 0, 255 });
+    } else if (f->type == FOOD_LIFE) {
+        draw_pulse_item(f->pos, ox, oy, cs, 0.38f, 0.05f, 9.0f, (Color){ 255, 60, 90, 255 });
+        draw_cell_label(f->pos, ox, oy, cs, "+", WHITE);
+    } else {
+        draw_pulse_item(f->pos, ox, oy, cs, 0.30f, 0.06f, 7.0f, (Color){ 80, 255, 150, 255 });
+    }
+}
+
+static int best_ai_length(const GameState *state) {
+    int best = 0;
+    for (int i = 0; i < state->active_ai_count; i++)
+        if (state->ai_snakes[i].alive && state->ai_snakes[i].length > best) best = state->ai_snakes[i].length;
+    return best;
+}
+
+static void draw_overlay(const GameState *state, int sw, int sh) {
+    DrawRectangle(0, 0, sw, sh, (Color){ 5, 8, 16, 175 });
+    int bw = 520, bh = 220, bx = (sw - bw) / 2, by = (sh - bh) / 2;
+    DrawRectangle(bx, by, bw, bh, (Color){ 20, 28, 48, 255 });
+    DrawRectangleLines(bx, by, bw, bh, (Color){ 0, 230, 255, 255 });
+
+    char buf[128];
+    if (state->screen == SCREEN_CONFIRM_QUIT) {
+        DrawText("LEAVE THE GAME?", bx + 110, by + 30, 34, (Color){ 255, 190, 70, 255 });
+        DrawText("[Y] / ENTER  Quit game", bx + 110, by + 90, 22, RAYWHITE);
+        DrawText("[M]  Back to main menu", bx + 110, by + 125, 22, RAYWHITE);
+        DrawText("[N] / ESC  Keep playing", bx + 110, by + 160, 22, RAYWHITE);
+    } else if (state->screen == SCREEN_PAUSED) {
+        DrawText("PAUSED", bx + 200, by + 35, 34, RAYWHITE);
+        DrawText("P: resume     Q / ESC: leave game", bx + 100, by + 100, 22, LIGHTGRAY);
+    } else if (state->screen == SCREEN_LEVEL_CLEAR) {
+        DrawText("LEVEL CLEAR!", bx + 145, by + 35, 34, (Color){ 90, 255, 170, 255 });
+        DrawText("[ENTER / N] Next Level   [R] Restart", bx + 75, by + 105, 20, RAYWHITE);
+        DrawText("[M] Menu   [Q] Quit", bx + 160, by + 140, 20, RAYWHITE);
+    } else if (state->mode == MODE_ENDLESS) {
+        bool win = (state->screen == SCREEN_VICTORY);
+        DrawText(win ? "BOARD FILLED - YOU WIN!" : "BOARD FILLED - AI WINS", bx + 50, by + 30, 32,
+                 win ? (Color){ 255, 225, 80, 255 } : (Color){ 255, 85, 115, 255 });
+        snprintf(buf, sizeof(buf), "Your length: %d    Best AI length: %d",
+                 state->player.alive ? state->player.length : 0, best_ai_length(state));
+        DrawText(buf, bx + 75, by + 85, 20, LIGHTGRAY);
+        DrawText("[R / ENTER] Play Again   [M] Menu   [Q] Quit", bx + 40, by + 140, 20, RAYWHITE);
+    } else if (state->screen == SCREEN_VICTORY) {
+        DrawText("ALL LEVELS CLEARED!", bx + 90, by + 35, 32, (Color){ 255, 225, 80, 255 });
+        DrawText("[R / ENTER] Play Again   [M] Menu   [Q] Quit", bx + 40, by + 105, 20, RAYWHITE);
+    } else {
+        DrawText("GAME OVER", bx + 160, by + 35, 34, (Color){ 255, 85, 115, 255 });
+        DrawText("[R / ENTER] Restart   [M] Menu   [Q] Quit", bx + 50, by + 105, 20, RAYWHITE);
+    }
+}
+
+static void draw_hud(const GameState *state) {
+    char buf[256];
+    if (state->mode == MODE_ENDLESS) {
+        int occupied, inner;
+        snake_board_fill(state, &occupied, &inner);
+        snprintf(buf, sizeof(buf), "ENDLESS  |  Score: %d  |  High: %d  |  Len: %d (best AI %d)  |  Lives: %d  |  Board: %d%%",
+                 state->score, state->high_score, state->player.alive ? state->player.length : 0,
+                 best_ai_length(state), state->player.lives, (inner > 0) ? (occupied * 100 / inner) : 0);
+    } else {
+        LevelConfig cfg = snake_get_game_config(state);
+        snprintf(buf, sizeof(buf), "LV %d/%d  |  Score: %d  |  High: %d  |  Len: %d/%d  |  Lives: %d",
+                 state->current_level, MAX_LEVELS, state->score, state->high_score,
+                 state->player.length, cfg.target_length, state->player.lives);
+    }
+    DrawText(buf, 20, 20, 20, RAYWHITE);
+
+    if (state->mode == MODE_ENDLESS && !state->player.alive) {
+        snprintf(buf, sizeof(buf), "You crashed! Respawning in %.1fs", ENDLESS_PLAYER_RESPAWN - state->player.respawn_timer);
+        DrawText(buf, 20, 44, 17, (Color){ 255, 110, 130, 255 });
+    } else if (state->player.speed_timer > 0.0f) {
+        snprintf(buf, sizeof(buf), "SPEED BOOST: %.1fs (1.5x Score)", state->player.speed_timer);
+        DrawText(buf, 20, 44, 17, (Color){ 255, 220, 60, 255 });
+    } else if (state->booster.active) {
+        DrawText("Special Booster spawned on map!", 20, 44, 17, (Color){ 255, 90, 210, 255 });
+    } else {
+        DrawText("WASD / Arrows: Move   P: Pause   Q / ESC: Leave", 20, 44, 17, LIGHTGRAY);
+    }
+}
+
+void render_draw_frame(const GameState *state, const RenderAudio *audio,
+                       int input_w, int input_h, int active_field) {
+    (void)audio;
+    int sw = GetScreenWidth(), sh = GetScreenHeight();
+    ClearBackground((Color){ 10, 14, 24, 255 });
+    if (!state) return;
+
+    if (state->screen == SCREEN_MENU) {
+        draw_menu(state, input_w, input_h, active_field);
+        return;
+    }
+    if (!state->map.grid) return;
+
+    int top_bar_h = 68;
+    int avail_w = sw - 40, avail_h = sh - top_bar_h - 30;
+    if (avail_w < 100) avail_w = 100;
+    if (avail_h < 100) avail_h = 100;
+    int cs = avail_w / state->map.width;
+    if (avail_h / state->map.height < cs) cs = avail_h / state->map.height;
+    if (cs < 4) cs = 4;                            /* very large maps on a small window */
+    int ox = (sw - state->map.width * cs) / 2;
+    int oy = top_bar_h + (avail_h - state->map.height * cs) / 2;
+
+    draw_hud(state);
+    draw_board(&state->map, ox, oy, cs);
+
+    for (int i = 0; i < state->map.food_count; i++) draw_food(&state->map.foods[i], ox, oy, cs);
+    if (state->booster.active) {
+        draw_pulse_item(state->booster.pos, ox, oy, cs, 0.34f, 0.09f, 12.0f, (Color){ 255, 80, 220, 255 });
+        draw_cell_label(state->booster.pos, ox, oy, cs, "?", WHITE);   /* type is a surprise (rand) */
+    }
+
+    for (int i = 0; i < state->active_ai_count; i++)
+        draw_snake(&state->ai_snakes[i], ox, oy, cs, (Color){ 255, 110, 220, 255 }, (Color){ 185, 55, 175, 255 });
+    draw_snake(&state->player, ox, oy, cs, (Color){ 0, 255, 240, 255 }, (Color){ 0, 155, 220, 255 });
+
+    if (state->screen != SCREEN_PLAYING) draw_overlay(state, sw, sh);
+}
+
+========== FILE: C:\Users\user\Desktop\snake_c_version5\src\snake.c ==========
+
+/*
+ * snake.c - snake movement, player input, spawning and per-snake animation.
+ *
+ * [AI-assisted: Claude (Anthropic), Dec 2026 - rewrite of the movement/animation core.
+ *  Verified with tests/visual_smoothness.c (headless) and by reading every function.]
+ */
+#include <limits.h>
+#include <stdlib.h>
+#include "raylib.h"
+#include <math.h>
+#include "snake.h"
+#include "map.h"
+#include "ai_snake.h"
+#include "booster.h"
+
+static bool player_blocked_by_ai(const GameState *state, int x, int y);
+static void handle_player_hit(GameState *state);
+
+static bool player_blocked_by_ai(const GameState *state, int x, int y) {
+    if (!state) return false;
+    for (int i = 0; i < state->active_ai_count; i++) {
+        const Snake *ai = &state->ai_snakes[i];
+        if (!ai->alive) continue;
+        for (int s = 0; s < ai->length; s++) {
+            if (ai->segments[s].x == x && ai->segments[s].y == y) return true;
+        }
+    }
+    return false;
+}
+
+static void handle_player_hit(GameState *state) {
+    if (!state) return;
+    Snake *p = &state->player;
+    if (p->invincible_timer > 0.0f) return;
+    if (p->lives > 1) {
+        p->lives--;
+        p->invincible_timer = 1.5f;
+        return;
+    }
+    p->lives = 0;
+    p->alive = false;
+    state->screen = SCREEN_GAME_OVER;
+}
+
+
+/* ------------------------------------------------------------------ helpers */
+
+bool snake_is_opposite(Direction a, Direction b) {
+    return (a == DIR_UP && b == DIR_DOWN) || (a == DIR_DOWN && b == DIR_UP) ||
+           (a == DIR_LEFT && b == DIR_RIGHT) || (a == DIR_RIGHT && b == DIR_LEFT);
+}
+
+void snake_dir_delta(Direction dir, int *dx, int *dy) {
+    *dx = 0;
+    *dy = 0;
+    if (dir == DIR_UP) *dy = -1;
+    else if (dir == DIR_DOWN) *dy = 1;
+    else if (dir == DIR_LEFT) *dx = -1;
+    else *dx = 1;
+}
+
+LevelConfig snake_get_level_config(int level) {
+    /* {level, target length, seconds per cell, obstacle ratio, AI count}
+     * Obstacle ratios were halved (0.03 / 0.06 / 0.10 before). */
+    if (level <= 1) return (LevelConfig){ 1, 12, 0.16f, 0.015f, 1 };
+    if (level == 2) return (LevelConfig){ 2, 18, 0.12f, 0.030f, 1 };
+    return (LevelConfig){ 3, 25, 0.09f, 0.050f, 2 };
+}
+
+LevelConfig snake_get_game_config(const GameState *state) {
+    LevelConfig cfg = snake_get_level_config(state->current_level);
+    if (state->mode == MODE_ENDLESS) {
+        cfg.obstacle_ratio = 0.0f;                 /* endless: no obstacles */
+        cfg.target_length = 0;                     /* endless: no length goal */
+        cfg.ai_count = 1;                          /* endless: you vs. one AI */
+    }
+    int inner_cells = (state->map.width - 2) * (state->map.height - 2);
+    if (inner_cells < MIN_CELLS_FOR_TWO_AI && cfg.ai_count > 1) cfg.ai_count = 1;   /* tiny board */
+    return cfg;
+}
+
+float snake_step_interval(const Snake *s, int level, bool is_ai) {
+    float interval = snake_get_level_config(level).base_move_interval;
+    if (is_ai) interval *= AI_INTERVAL_SCALE;
+    if (s->speed_timer > 0.0f) interval *= SPEED_BOOST_FACTOR;
+    return (interval < MIN_STEP_INTERVAL) ? MIN_STEP_INTERVAL : interval;
+}
+
+/* ------------------------------------------------------------ animation core */
+
+/* No movement this tick: make previous == current so nothing slides back. */
+void snake_hold(Snake *s) {
+    for (int i = 0; i < s->length; i++) s->prev_segments[i] = s->segments[i];
+}
+
+/*
+ * Move the snake one cell. A newly grown tail segment starts at the old tail
+ * cell (prev == cur), so it appears to stay put while the rest slides forward.
+ * (The old code left stale data in prev_segments for the new tail segment.)
+ */
+void snake_advance(Snake *s, Point new_head, bool grow) {
+    int old_len = s->length;
+    int new_len = old_len + (grow ? 1 : 0);
+    if (new_len > MAX_SNAKE_SEGMENTS) new_len = MAX_SNAKE_SEGMENTS;
+
+    for (int i = 0; i < old_len; i++) s->prev_segments[i] = s->segments[i];
+    for (int i = old_len; i < new_len; i++) s->prev_segments[i] = s->segments[old_len - 1];
+    for (int i = new_len - 1; i > 0; i--) s->segments[i] = s->segments[i - 1];
+    s->segments[0] = new_head;
+    s->length = new_len;
+}
+
+void snake_visual_pos(const Snake *s, int i, float *fx, float *fy) {
+    Point cur = s->segments[i];
+    Point prev = s->prev_segments[i];
+    if (abs(cur.x - prev.x) > 1 || abs(cur.y - prev.y) > 1) prev = cur;   /* teleport: don't slide */
+
+    float t = s->progress;
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    *fx = (float)prev.x + (float)(cur.x - prev.x) * t;
+    *fy = (float)prev.y + (float)(cur.y - prev.y) * t;
+}
+
+/* --------------------------------------------------------------- spawning */
+
+static bool occupies(const Snake *s, int x, int y) {
+    if (!s || !s->alive) return false;
+    for (int i = 0; i < s->length; i++)
+        if (s->segments[i].x == x && s->segments[i].y == y) return true;
+    return false;
+}
+
+static bool cell_free_for_spawn(const GameState *state, int x, int y, bool ignore_player) {
+    const GameMap *m = &state->map;
+    if (x <= 0 || y <= 0 || x >= m->width - 1 || y >= m->height - 1) return false;
+    if (m->grid[y][x] == CELL_WALL || m->grid[y][x] == CELL_OBSTACLE) return false;
+    if (!ignore_player && occupies(&state->player, x, y)) return false;
+    for (int a = 0; a < state->active_ai_count; a++)
+        if (occupies(&state->ai_snakes[a], x, y)) return false;
+    if (state->booster.active && state->booster.pos.x == x && state->booster.pos.y == y) return false;
+    return true;
+}
+
+typedef struct { Point head; Direction dir; int len; } SpawnPlan;
+
+/* Try to lay a straight snake of `len` cells (plus `front` free cells ahead). */
+static bool try_line(const GameState *state, Point pref, Direction dir, int len, int front,
+                     bool ignore_player, SpawnPlan *out) {
+    int dx, dy, best = INT_MAX;
+    bool found = false;
+    snake_dir_delta(dir, &dx, &dy);
+
+    for (int y = 1; y < state->map.height - 1; y++) {
+        for (int x = 1; x < state->map.width - 1; x++) {
+            bool ok = true;
+            for (int i = -front; i < len && ok; i++)
+                ok = cell_free_for_spawn(state, x - dx * i, y - dy * i, ignore_player);
+            if (!ok) continue;
+            int d = abs(x - pref.x) + abs(y - pref.y);
+            if (d < best) { best = d; out->head = (Point){ x, y }; out->dir = dir; out->len = len; found = true; }
+        }
+    }
+    return found;
+}
+
+/*
+ * Find the free straight line closest to `pref`. Prefers the requested length
+ * and direction, then relaxes (other directions, less clearance, shorter body)
+ * so even a 5x5 map always gets a valid, fully-inside snake.
+ * (The old code could place a body outside the map on small maps.)
+ */
+static bool find_spawn_plan(const GameState *state, Point pref, Direction dir, int len,
+                            bool ignore_player, SpawnPlan *out) {
+    const Direction tries[5] = { dir, DIR_UP, DIR_DOWN, DIR_LEFT, DIR_RIGHT };   /* preferred first */
+    for (int l = len; l >= MIN_SNAKE_LENGTH; l--)
+        for (int front = 2; front >= 1; front--)
+            for (int t = 0; t < 5; t++)
+                if (try_line(state, pref, tries[t], l, front, ignore_player, out)) return true;
+    return try_line(state, pref, dir, MIN_SNAKE_LENGTH, 0, ignore_player, out);
+}
+
+static void setup_snake_body(Snake *s, const SpawnPlan *plan) {
+    int dx, dy;
+    snake_dir_delta(plan->dir, &dx, &dy);
+    s->length = plan->len;
+    s->dir = plan->dir;
+    s->next_dir = plan->dir;
+    s->alive = true;
+    s->progress = 0.0f;
+    s->respawn_timer = 0.0f;
+    for (int i = 0; i < s->length; i++) {
+        s->segments[i] = (Point){ plan->head.x - dx * i, plan->head.y - dy * i };
+        s->prev_segments[i] = s->segments[i];
+    }
+}
+
+/* A snake that appears on top of food simply absorbs it (the food is removed). */
+static void claim_cells(GameState *state, const Snake *s) {
+    for (int i = 0; i < s->length; i++) {
+        int f = map_food_index_at(&state->map, s->segments[i].x, s->segments[i].y);
+        if (f >= 0) map_remove_food(&state->map, f);
+    }
+}
+
+static void place_snake(GameState *state, Snake *s, Point pref, Direction dir, int len,
+                        bool ignore_player) {
+    SpawnPlan plan = { { state->map.width / 2, state->map.height / 2 }, dir, MIN_SNAKE_LENGTH };
+    find_spawn_plan(state, pref, dir, len, ignore_player, &plan);   /* plan keeps the fallback if none */
+    setup_snake_body(s, &plan);
+    claim_cells(state, s);
+}
+
+/* ------------------------------------------------------------- food rules */
+
+/* Classic mode: 12% speed food + 8% life food + 80% normal. Endless: always normal. */
+static FoodType roll_food_type(const GameState *state) {
+    if (state->mode != MODE_CLASSIC) return FOOD_NORMAL;
+    int r = rand() % 100;
+    if (r < SPECIAL_SPEED_CHANCE) return FOOD_SPEED;
+    if (r < SPECIAL_SPEED_CHANCE + SPECIAL_LIFE_CHANCE) return FOOD_LIFE;
+    return FOOD_NORMAL;
+}
+
+void snake_ensure_food(GameState *state) {
+    if (state->map.food_count > 0) return;
+    map_sync_state(state);                         /* grid must be current to find an empty cell */
+    map_spawn_food(&state->map, roll_food_type(state), NULL);
+}
+
+void snake_drop_as_food(GameState *state, const Snake *s) {
+    for (int i = 0; i < s->length; i++) map_add_food(&state->map, s->segments[i], FOOD_NORMAL);
+}
+
+void snake_board_fill(const GameState *state, int *occupied, int *inner) {
+    int n = 0;
+    if (state->player.alive) n += state->player.length;
+    for (int a = 0; a < state->active_ai_count; a++)
+        if (state->ai_snakes[a].alive) n += state->ai_snakes[a].length;
+    *occupied = n;
+    *inner = (state->map.width - 2) * (state->map.height - 2);
+}
+
+/* Endless mode ends when snakes cover every inner cell; the longest snake wins (ties: player). */
+void snake_check_board_full(GameState *state) {
+    if (state->mode != MODE_ENDLESS || state->screen != SCREEN_PLAYING) return;
+    int occupied, inner;
+    snake_board_fill(state, &occupied, &inner);
+    if (occupied < inner) return;
+
+    int best_ai = 0;
+    for (int a = 0; a < state->active_ai_count; a++)
+        if (state->ai_snakes[a].alive && state->ai_snakes[a].length > best_ai) best_ai = state->ai_snakes[a].length;
+    bool player_wins = state->player.alive && state->player.length >= best_ai;
+    state->screen = player_wins ? SCREEN_VICTORY : SCREEN_GAME_OVER;
+}
+
+void snake_init_for_level(GameState *state, int level, bool keep_progress) {
+    if (!state) return;
+    if (level < 1) level = 1;
+    if (level > MAX_LEVELS) level = MAX_LEVELS;
+    if (state->mode == MODE_ENDLESS) level = ENDLESS_LEVEL;      /* endless uses one fixed difficulty */
+    state->current_level = level;
+
+    if (!keep_progress) {
+        state->score = 0;
+        state->foods_eaten = 0;
+        state->player.lives = INITIAL_LIVES;
+    } else if (state->player.lives <= 0) {
+        state->player.lives = INITIAL_LIVES;
+    }
+    state->player.invincible_timer = 0.0f;
+    state->player.speed_timer = 0.0f;
+    state->booster = (BoosterManager){ 0 };
+    state->map.food_count = 0;
+
+    LevelConfig cfg = snake_get_game_config(state);
+    Point p_pref = { state->map.width / 4, state->map.height / 2 };
+    Point a_pref = { (state->map.width * 3) / 4, state->map.height / 2 };
+    map_generate_obstacles(&state->map, cfg.obstacle_ratio, p_pref, a_pref, 2);
+
+    /* Clear every AI slot first so stale snakes from a previous level can't block spawns. */
+    state->active_ai_count = cfg.ai_count;
+    for (int i = 0; i < MAX_AI_SNAKES; i++) state->ai_snakes[i] = (Snake){ 0 };
+    for (int i = 0; i < MAX_AI_SNAKES; i++) state->ai_snakes[i].lives = 1;
+
+    place_snake(state, &state->player, p_pref, DIR_RIGHT, 3, true);
+    for (int i = 0; i < state->active_ai_count; i++) {
+        Point op = { a_pref.x, a_pref.y + (i == 0 ? -1 : 1) };
+        place_snake(state, &state->ai_snakes[i], op, DIR_LEFT, 3, false);
+    }
+
+    snake_ensure_food(state);              /* snakes are placed first, so food can't spawn under them */
+    map_sync_state(state);
+}
+
+/* ------------------------------------------------------------------ player */
+
+void snake_step_player(GameState *state, float dt) {
+    if (!state || state->screen != SCREEN_PLAYING || !state->player.alive) return;
+    Snake *p = &state->player;
+    LevelConfig cfg = snake_get_game_config(state);
+
+    /* Advance the animation phase; its own clock, continuous even if speed changes. */
+    p->progress += dt / snake_step_interval(p, state->current_level, false);
+    if (p->progress < 1.0f) return;
+    p->progress -= 1.0f;                              /* keep the remainder: no hitch */
+    if (p->progress > 0.99f) p->progress = 0.99f;
+
+    snake_hold(p);
+    p->dir = p->next_dir;
+    int dx, dy;
+    snake_dir_delta(p->dir, &dx, &dy);
+    Point nh = { p->segments[0].x + dx, p->segments[0].y + dy };
+
+    if (!map_is_inside(&state->map, nh.x, nh.y) ||
+        state->map.grid[nh.y][nh.x] == CELL_WALL || state->map.grid[nh.y][nh.x] == CELL_OBSTACLE) {
+        handle_player_hit(state);
+        return;
+    }
+    for (int i = 0; i < p->length - 1; i++) {          /* tail cell is about to move away */
+        if (p->segments[i].x == nh.x && p->segments[i].y == nh.y) { handle_player_hit(state); return; }
+    }
+    if (player_blocked_by_ai(state, nh.x, nh.y)) { handle_player_hit(state); return; }
+
+    int food_idx = map_food_index_at(&state->map, nh.x, nh.y);
+    bool ate_food = (food_idx >= 0);
+    FoodType food_type = ate_food ? state->map.foods[food_idx].type : FOOD_NORMAL;
+    bool ate_booster = state->booster.active && nh.x == state->booster.pos.x && nh.y == state->booster.pos.y;
+
+    if (ate_food) map_remove_food(&state->map, food_idx);
+    snake_advance(p, nh, ate_food);                    /* every food (even special) grows the snake */
+
+    if (ate_food) {
+        state->foods_eaten += 1;
+        booster_apply_food(p, food_type);              /* gold: speed 2 s, red: +1 life */
+        float mult = (p->speed_timer > 0.0f) ? SPEED_SCORE_MULTIPLIER : 1.0f;
+        state->score += (int)((float)SCORE_PER_FOOD * mult);
+        if (state->score > state->high_score) state->high_score = state->score;
+        snake_ensure_food(state);
+        snake_check_board_full(state);                 /* endless mode only */
+    }
+    if (ate_booster) booster_collect(state, p);
+
+    if (state->mode == MODE_CLASSIC && state->screen == SCREEN_PLAYING && p->length >= cfg.target_length)
+        state->screen = (state->current_level >= MAX_LEVELS) ? SCREEN_VICTORY : SCREEN_LEVEL_CLEAR;
+}
+
+static Direction dir_from_pointer(const Snake *player, float hx, float hy, int ox, int oy, int cs) {
+    if (cs <= 0) return player->next_dir;
+    float mx = ((float)GetMouseX() - (float)ox) / (float)cs - 0.5f;
+    float my = ((float)GetMouseY() - (float)oy) / (float)cs - 0.5f;
+    float vx = mx - hx;
+    float vy = my - hy;
+
+    if (vx * vx + vy * vy < 0.09f) return player->next_dir;
+
+    Direction primary = DIR_RIGHT;
+    Direction secondary = DIR_DOWN;
+    if (fabsf(vx) >= fabsf(vy)) {
+        primary = (vx >= 0.0f) ? DIR_RIGHT : DIR_LEFT;
+        secondary = (vy >= 0.0f) ? DIR_DOWN : DIR_UP;
+    } else {
+        primary = (vy >= 0.0f) ? DIR_DOWN : DIR_UP;
+        secondary = (vx >= 0.0f) ? DIR_RIGHT : DIR_LEFT;
+    }
+
+    if (!snake_is_opposite(player->dir, primary)) return primary;
+    if (!snake_is_opposite(player->dir, secondary)) return secondary;
+    return player->next_dir;
+}
+
+void snake_handle_player_input(Snake *player, int ox, int oy, int cs) {
+    if (!player || !player->alive) return;
+
+    bool key_input = false;
+    Direction cand = player->next_dir;
+
+    bool up    = IsKeyPressed(KEY_W) || IsKeyPressed(KEY_UP);
+    bool down  = IsKeyPressed(KEY_S) || IsKeyPressed(KEY_DOWN);
+    bool left  = IsKeyPressed(KEY_A) || IsKeyPressed(KEY_LEFT);
+    bool right = IsKeyPressed(KEY_D) || IsKeyPressed(KEY_RIGHT);
+
+    if (!up && !down && !left && !right && player->next_dir == player->dir) {
+        up    = IsKeyDown(KEY_W) || IsKeyDown(KEY_UP);
+        down  = IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN);
+        left  = IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT);
+        right = IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT);
+    }
+
+    if (up) { cand = DIR_UP; key_input = true; }
+    else if (down) { cand = DIR_DOWN; key_input = true; }
+    else if (left) { cand = DIR_LEFT; key_input = true; }
+    else if (right) { cand = DIR_RIGHT; key_input = true; }
+
+    if (key_input) {
+        if (!snake_is_opposite(player->dir, cand)) player->next_dir = cand;
+        return;
+    }
+
+    Vector2 delta = GetMouseDelta();
+    if (fabsf(delta.x) > 0.1f || fabsf(delta.y) > 0.1f || IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        float hx = 0.0f, hy = 0.0f;
+        snake_visual_pos(player, 0, &hx, &hy);
+        Direction ptr_dir = dir_from_pointer(player, hx, hy, ox, oy, cs);
+        if (!snake_is_opposite(player->dir, ptr_dir)) {
+            player->next_dir = ptr_dir;
+        }
+    }
+}
+
+void snake_update_timers(GameState *state, float dt) {
+    if (!state) return;
+    if (state->player.speed_timer > 0.0f) {
+        state->player.speed_timer -= dt;
+        if (state->player.speed_timer < 0.0f) state->player.speed_timer = 0.0f;
+    }
+    if (state->player.invincible_timer > 0.0f) {
+        state->player.invincible_timer -= dt;
+        if (state->player.invincible_timer < 0.0f) state->player.invincible_timer = 0.0f;
+    }
+    if (!state->player.alive && state->mode == MODE_ENDLESS) {
+        state->player.respawn_timer += dt;
+    }
+    for (int i = 0; i < state->active_ai_count; i++) {
+        Snake *ai = &state->ai_snakes[i];
+        if (ai->speed_timer > 0.0f) {
+            ai->speed_timer -= dt;
+            if (ai->speed_timer < 0.0f) ai->speed_timer = 0.0f;
+        }
+        if (ai->invincible_timer > 0.0f) {
+            ai->invincible_timer -= dt;
+            if (ai->invincible_timer < 0.0f) ai->invincible_timer = 0.0f;
+        }
+        if (!ai->alive) {
+            ai->respawn_timer += dt;
+        }
+    }
+}
+
+
+
