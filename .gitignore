@@ -1,0 +1,20 @@
+﻿# Backups
+backup*/
+**/backup*/
+*.bak
+*.bak_*
+
+# Compiled files
+*.exe
+*.o
+*.obj
+*.log
+
+# IDE
+.vscode/
+.vs/
+.idea/
+
+# System
+.DS_Store
+Thumbs.db
