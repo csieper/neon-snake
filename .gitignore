@@ -1,14 +1,4 @@
-# build output
+
+*.exe
 *.o
 *.d
-*.exe
-neon_snake
-tests/*_test
-tests/rules_test
-tests/smooth_test
-# runtime data
-highscore.dat
-# local copy of the raylib SDK (download it, don't commit it)
-libs/
-# web build
-web/
