@@ -21,7 +21,8 @@ void  snake_visual_pos(const Snake *s, int i, float *fx, float *fy);
 void  snake_clamp_body(Snake *s, const GameMap *map);
 
 void snake_ensure_food(GameState *state);
-void snake_drop_as_food(GameState *state, const Snake *s);   /* endless: a dead body becomes small orbs */
+void snake_drop_as_food(GameState *state, const Snake *s);   /* player death: ordinary small orbs */
+void snake_drop_ai_as_food(GameState *state, const Snake *s); /* AI death: distinct AI-energy drops */
 /* Drop segments [first, last) of a snake as small orbs. With avoid_snakes, cells that a snake
  * still occupies are skipped (used by Shrink, so orbs never appear under a body). */
 void snake_drop_segments(GameState *state, const Snake *s, int first, int last, bool avoid_snakes);

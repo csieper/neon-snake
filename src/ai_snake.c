@@ -233,7 +233,7 @@ static Direction choose_ai_direction(const GameState *state, int self_idx, const
 void ai_snake_eliminate(GameState *state, int idx) {
     Snake *ai = &state->ai_snakes[idx];
     if (!ai->alive) return;
-    if (state->mode == MODE_ENDLESS) snake_drop_as_food(state, ai);   /* body becomes energy points */
+    snake_drop_ai_as_food(state, ai);   /* AI body becomes distinct +1 energy items in both modes */
     ai->alive = false;
     ai->respawn_timer = 0.0f;      /* starts the fade-out, then the respawn cooldown */
     ai->progress = 1.0f;           /* frozen at its last cell while it fades */

@@ -92,6 +92,15 @@ int main(void) {
         CHECK(got > 0 && got <= expected_old / 2 + 1 && got >= expected_old / 2 - 2, msg);
     }
 
+    /* AI energy drops are collectible small orbs worth +1 segment. */
+    new_game(&st, MODE_CLASSIC, 20, 15, 1);
+    arrange_orb_ahead(&st, FOOD_AI_DROP, ORB_SMALL);
+    {
+        int before = st.player.length;
+        step_player_frames(&st, 120);
+        CHECK(st.player.length == before + 1, "collecting an AI energy drop grows the player by +1");
+    }
+
     /* ---- 3. Special orbs: Score Star and Freeze (speed / life belong to the power-ups only) ---- */
     printf("== special orbs (classic) ==\n");
     new_game(&st, MODE_CLASSIC, 20, 15, 1);
@@ -590,16 +599,18 @@ int main(void) {
         CHECK(names_ok, "every icon has its own non-empty name");
         CHECK(colours_ok, "every icon has its own clearly different colour");
 
-        ItemIcon seen[5] = { icon_for_booster(BOOSTER_SPEED), icon_for_booster(BOOSTER_SIZE_REDUCE),
-                             icon_for_booster(BOOSTER_EXTRA_LIFE), icon_for_food(FOOD_STAR), icon_for_food(FOOD_FREEZE) };
+        ItemIcon seen[6] = { icon_for_booster(BOOSTER_SPEED), icon_for_booster(BOOSTER_SIZE_REDUCE),
+                             icon_for_booster(BOOSTER_EXTRA_LIFE), icon_for_food(FOOD_STAR),
+                             icon_for_food(FOOD_FREEZE), icon_for_food(FOOD_AI_DROP) };
         int distinct = 1;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             if (seen[i] == ICON_NONE) distinct = 0;
             for (int j = 0; j < i; j++) if (seen[i] == seen[j]) distinct = 0;
         }
-        CHECK(distinct, "3 power-ups + 2 special orbs map to 5 different icons");
+        CHECK(distinct, "3 power-ups + 2 special orbs + AI energy map to 6 different icons");
         CHECK(icon_for_food(FOOD_NORMAL) == ICON_NONE && icon_for_booster(BOOSTER_NONE) == ICON_NONE,
               "normal orbs have no power-up icon");
+        CHECK(icon_for_food(FOOD_AI_DROP) == ICON_AI_DROP, "AI drops use their own energy icon");
     }
     {   /* the confusing mystery "?" must be gone from the drawing code */
         const char *files[2] = { "src/render.c", "src/icons.c" };
@@ -650,17 +661,28 @@ int main(void) {
     int ai_len = st.ai_snakes[0].length;
     ai_snake_eliminate(&st, 0);
     CHECK(!st.ai_snakes[0].alive && st.screen == SCREEN_PLAYING, "AI dies, game continues");
-    CHECK(st.map.food_count >= foods_before + ai_len - 3 && st.map.food_count > foods_before,
-          "dead AI drops its body as energy points");
+    int ai_drop_count = 0;
+    for (int i = 0; i < st.map.food_count; i++)
+        if (st.map.foods[i].type == FOOD_AI_DROP) ai_drop_count++;
+
+    CHECK(ai_drop_count == ai_len, "Endless AI drops distinct +1 energy items");
+    int after_ai_drops = st.map.food_count;
+    ai_snake_eliminate(&st, 0);
+    CHECK(st.map.food_count == after_ai_drops, "dead AI does not drop energy twice");
     t = 0;
     while (!st.ai_snakes[0].alive && t < AI_RESPAWN_COOLDOWN + 2.0f) { snake_update_timers(&st, 0.05f); t += 0.05f; }
     CHECK(st.ai_snakes[0].alive, "AI respawns after the cooldown");
 
-    /* classic mode: eliminating an AI must NOT drop food */
+    /* Classic AI deaths also drop distinct +1 energy items. */
     new_game(&st, MODE_CLASSIC, 20, 15, 1);
     int fc = st.map.food_count;
+    int classic_ai_len = st.ai_snakes[0].length;
     ai_snake_eliminate(&st, 0);
-    CHECK(st.map.food_count == fc, "classic mode: no drops");
+    int classic_ai_drops = 0;
+    for (int i = 0; i < st.map.food_count; i++)
+        if (st.map.foods[i].type == FOOD_AI_DROP) classic_ai_drops++;
+    CHECK(classic_ai_drops == classic_ai_len,
+          "Classic AI death drops one AI energy item per body segment");
 
     /* ending: 5x5 board (3x3 inner). Player of length 8 eats the 9th cell -> board full -> win */
     new_game(&st, MODE_ENDLESS, 5, 5, 1);

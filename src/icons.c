@@ -55,6 +55,16 @@ static int star(IconPrim *p) {
     return 10;
 }
 
+/* Crystal energy symbol for defeated AI drops. */
+static int ai_energy(IconPrim *p) {
+    p[0] = tri(0.0f, -0.95f, -0.72f, -0.12f, 0.0f, 0.18f);
+    p[1] = tri(0.0f, -0.95f, 0.72f, -0.12f, 0.0f, 0.18f);
+    p[2] = tri(-0.72f, -0.12f, 0.0f, 0.18f, -0.28f, 0.92f);
+    p[3] = tri(0.72f, -0.12f, 0.0f, 0.18f, 0.28f, 0.92f);
+    p[4] = circle(0.0f, 0.12f, 0.16f);
+    return 5;
+}
+
 /* Snowflake: three crossing bars plus a small "V" on each of the six arms. */
 static int snowflake(IconPrim *p) {
     const float PI = 3.14159265f;
@@ -84,7 +94,8 @@ int icon_get_prims(ItemIcon icon, IconPrim *out, int max_prims) {
         case ICON_SHRINK: n = shrink(tmp); break;
         case ICON_LIFE:   n = heart(tmp); break;
         case ICON_STAR:   n = star(tmp); break;
-        case ICON_FREEZE: n = snowflake(tmp); break;
+        case ICON_FREEZE:  n = snowflake(tmp); break;
+        case ICON_AI_DROP: n = ai_energy(tmp); break;
         default: return 0;
     }
     if (n > max_prims) n = max_prims;
@@ -98,7 +109,8 @@ const char *icon_name(ItemIcon icon) {
         case ICON_SHRINK: return "Shrink";
         case ICON_LIFE:   return "Extra Life";
         case ICON_STAR:   return "Score Star";
-        case ICON_FREEZE: return "Freeze";
+        case ICON_FREEZE:  return "Freeze";
+        case ICON_AI_DROP: return "AI Energy";
         default: return "";
     }
 }
@@ -110,7 +122,8 @@ void icon_rgb(ItemIcon icon, int *r, int *g, int *b) {
         case ICON_SHRINK: cr = 60;  cg = 225; cb = 230; break;   /* cyan   */
         case ICON_LIFE:   cr = 255; cg = 85;  cb = 125; break;   /* pink   */
         case ICON_STAR:   cr = 255; cg = 230; cb = 70;  break;   /* yellow */
-        case ICON_FREEZE: cr = 190; cg = 230; cb = 255; break;   /* ice    */
+        case ICON_FREEZE:  cr = 190; cg = 230; cb = 255; break;   /* ice    */
+        case ICON_AI_DROP: cr = 155; cg = 100; cb = 255; break;   /* violet energy */
         default: break;
     }
     if (r) *r = cr;
@@ -128,5 +141,6 @@ ItemIcon icon_for_booster(BoosterType type) {
 ItemIcon icon_for_food(FoodType type) {
     if (type == FOOD_STAR) return ICON_STAR;
     if (type == FOOD_FREEZE) return ICON_FREEZE;
+    if (type == FOOD_AI_DROP) return ICON_AI_DROP;
     return ICON_NONE;
 }

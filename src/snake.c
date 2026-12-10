@@ -323,6 +323,22 @@ void snake_drop_as_food(GameState *state, const Snake *s) {
     snake_drop_segments(state, s, 0, s->length, false);
 }
 
+/* AI deaths use a dedicated icon/type; every valid body cell is worth +1 segment. */
+void snake_drop_ai_as_food(GameState *state, const Snake *s) {
+    if (!state || !s || !state->map.grid) return;
+
+    for (int i = 0; i < s->length; i++) {
+        Point p = s->segments[i];
+
+        if (p.x < 1) p.x = 1;
+        if (p.y < 1) p.y = 1;
+        if (p.x > state->map.width - 2) p.x = state->map.width - 2;
+        if (p.y > state->map.height - 2) p.y = state->map.height - 2;
+
+        map_add_orb(&state->map, p, FOOD_AI_DROP, ORB_SMALL);
+    }
+}
+
 void snake_board_fill(const GameState *state, int *occupied, int *inner) {
     int n = 0;
     if (state->player.alive) n += state->player.length;

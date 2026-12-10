@@ -92,7 +92,7 @@ typedef enum { MODE_CLASSIC = 0, MODE_ENDLESS } GameMode;
 
 /* Orb effect: normal orbs only feed the snake. The two special orbs add an effect of their own;
  * speed and extra life are NOT repeated here, they are the job of the power-ups. */
-typedef enum { FOOD_NORMAL = 0, FOOD_STAR, FOOD_FREEZE } FoodType;
+typedef enum { FOOD_NORMAL = 0, FOOD_STAR, FOOD_FREEZE, FOOD_AI_DROP } FoodType;
 
 /* Growth orb size: how many segments the snake gains when it eats the orb. */
 typedef enum { ORB_SMALL = 0, ORB_MEDIUM, ORB_LARGE } OrbSize;
