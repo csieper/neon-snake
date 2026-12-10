@@ -51,7 +51,7 @@ static void handle_player_hit(GameState *state) {
     p->lives = 0;
     p->alive = false;
     if (state->mode == MODE_ENDLESS) {                /* endless: body becomes energy points, game goes on */
-        snake_drop_as_food(state, p);
+        /* Player death does not drop energy orbs. */
         p->respawn_timer = 0.0f;
         snake_hold(p);
     } else {
@@ -243,6 +243,7 @@ static void setup_snake_body(Snake *s, const SpawnPlan *plan) {
     s->target_heading = s->heading;
     s->move_speed = 5.0f;
     s->continuous_initialized = false;
+    s->growth_energy = 0;
     s->grow_pending = 0;
     s->grow_timer = 0.0f;
     s->mouse_steer = false;
@@ -323,19 +324,34 @@ void snake_drop_as_food(GameState *state, const Snake *s) {
     snake_drop_segments(state, s, 0, s->length, false);
 }
 
-/* AI deaths use a dedicated icon/type; every valid body cell is worth +1 segment. */
+/* ?? AI ?????? 4 ? 5 ????? */
 void snake_drop_ai_as_food(GameState *state, const Snake *s) {
     if (!state || !s || !state->map.grid) return;
 
-    for (int i = 0; i < s->length; i++) {
-        Point p = s->segments[i];
+    int inner_w = state->map.width - 2;
+    int inner_h = state->map.height - 2;
+    int inner_cells = inner_w * inner_h;
 
+    for (int i = 0; i < s->length && state->map.food_count < state->map.food_cap; i++) {
+        Point p = s->segments[i];
         if (p.x < 1) p.x = 1;
         if (p.y < 1) p.y = 1;
         if (p.x > state->map.width - 2) p.x = state->map.width - 2;
         if (p.y > state->map.height - 2) p.y = state->map.height - 2;
 
-        map_add_orb(&state->map, p, FOOD_AI_DROP, ORB_SMALL);
+        OrbSize size = (rand() % 100 < AI_DROP_LEVEL4_CHANCE) ? ORB_LEVEL4 : ORB_LARGE;
+        if (map_add_orb(&state->map, p, FOOD_AI_DROP, size)) continue;
+
+        /* ?????????????????????????????? */
+        if (inner_cells > 0) {
+            int start = rand() % inner_cells;
+            for (int k = 0; k < inner_cells; k++) {
+                int idx = (start + k) % inner_cells;
+                Point q = { 1 + idx % inner_w, 1 + idx / inner_w };
+                if (map_food_index_at(&state->map, q.x, q.y) >= 0) continue;
+                if (map_add_orb(&state->map, q, FOOD_AI_DROP, size)) break;
+            }
+        }
     }
 }
 

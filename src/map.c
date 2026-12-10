@@ -163,7 +163,7 @@ bool map_add_orb(GameMap *map, Point pos, FoodType type, OrbSize size) {
     if (map->grid[pos.y][pos.x] == CELL_WALL || map->grid[pos.y][pos.x] == CELL_OBSTACLE) return false;
     if (map->food_count >= map->food_cap) return false;
     if (map_food_index_at(map, pos.x, pos.y) >= 0) return false;      /* one orb per cell */
-    map->foods[map->food_count++] = (FoodItem){ pos, type, size };
+    map->foods[map->food_count++] = (FoodItem){ pos, type, size, (unsigned char)(rand() % ORB_COLOR_VARIANTS) };
     return true;
 }
 

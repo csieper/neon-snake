@@ -141,6 +141,5 @@ ItemIcon icon_for_booster(BoosterType type) {
 ItemIcon icon_for_food(FoodType type) {
     if (type == FOOD_STAR) return ICON_STAR;
     if (type == FOOD_FREEZE) return ICON_FREEZE;
-    if (type == FOOD_AI_DROP) return ICON_AI_DROP;
     return ICON_NONE;
 }

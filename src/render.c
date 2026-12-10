@@ -386,42 +386,41 @@ static void draw_cell_label(Point p, int ox, int oy, int cs, const char *text, C
     DrawText(text, ox + p.x * cs + (cs - tw) / 2, oy + p.y * cs + (cs - fs) / 2, fs, col);
 }
 
-/*
- * Orb looks, by how much growth they give:
- *   small  (+1) green,  smallest disc, no ring
- *   medium (+3) blue,   bigger disc,   1 ring + label "+3"
- *   large  (+5) purple, biggest disc,  2 rings + glow + label "+5"
- * The special orbs (Score Star, Freeze) are drawn as icons, like the power-ups.
- */
-static Color orb_color(OrbSize size) {
-    if (size == ORB_LARGE) return (Color){ 175, 105, 255, 255 };
-    if (size == ORB_MEDIUM) return (Color){ 70, 190, 255, 255 };
-    return (Color){ 80, 255, 150, 255 };
+/* ?????????????????? */
+static Color orb_color(const FoodItem *f) {
+    static const Color palette[ORB_COLOR_VARIANTS] = {
+        { 255, 95, 95, 255 }, { 255, 170, 65, 255 }, { 245, 225, 75, 255 },
+        { 100, 225, 125, 255 }, { 70, 195, 245, 255 }, { 125, 125, 255, 255 },
+        { 220, 115, 245, 255 }
+    };
+    return palette[f->color_index % ORB_COLOR_VARIANTS];
 }
 
 static void draw_food(const FoodItem *f, int ox, int oy, int cs) {
     float t = (float)GetTime();
-    Vector2 c = { (float)(ox + f->pos.x * cs) + (float)cs * 0.5f, (float)(oy + f->pos.y * cs) + (float)cs * 0.5f };
+    Vector2 c = {
+        (float)(ox + f->pos.x * cs) + (float)cs * 0.5f,
+        (float)(oy + f->pos.y * cs) + (float)cs * 0.5f
+    };
 
     ItemIcon special = icon_for_food(f->type);
-    if (special != ICON_NONE) {                                    /* special orb: its own icon */
+    if (special != ICON_NONE) {
         draw_item_on_map(special, f->pos, ox, oy, cs, -1.0f);
         return;
     }
 
-    Color col = orb_color(f->size);
-    float pulse = 1.0f + 0.10f * sinf(t * (6.0f + 1.5f * (float)f->size));      /* bigger orbs pulse faster */
+    Color col = orb_color(f);
+    float pulse = 1.0f + 0.08f * sinf(t * (6.0f + 1.2f * (float)growth_orb_value(f->size)));
     float r = (float)cs * growth_orb_radius(f->size) * pulse;
 
-    if (f->size != ORB_SMALL)
-        DrawCircleV(c, r * 1.55f, Fade(col, 0.16f));                              /* soft glow */
+    if (growth_orb_value(f->size) >= 4)
+        DrawCircleV(c, r * 1.55f, Fade(col, 0.16f));
     for (int ring = 1; ring <= growth_orb_rings(f->size); ring++)
-        DrawCircleLinesV(c, r + (float)cs * 0.07f * (float)ring, Fade(col, 0.85f - 0.25f * (float)ring));
-    DrawCircleV(c, r, col);
-    DrawCircleV((Vector2){ c.x - r * 0.30f, c.y - r * 0.30f }, r * 0.28f, Fade(WHITE, 0.55f));   /* highlight */
+        DrawCircleLinesV(c, r + (float)cs * 0.06f * (float)ring, Fade(col, 0.8f));
 
-    if (f->size == ORB_MEDIUM) draw_cell_label(f->pos, ox, oy, cs, "+3", (Color){ 5, 30, 55, 255 });
-    else if (f->size == ORB_LARGE) draw_cell_label(f->pos, ox, oy, cs, "+5", WHITE);
+    DrawCircleV(c, r, col);
+    DrawCircleV((Vector2){ c.x - r * 0.30f, c.y - r * 0.30f },
+                r * 0.28f, Fade(WHITE, 0.55f));
 }
 
 static int best_ai_length(const GameState *state) {

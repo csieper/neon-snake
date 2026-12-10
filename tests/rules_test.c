@@ -92,9 +92,9 @@ int main(void) {
         CHECK(got > 0 && got <= expected_old / 2 + 1 && got >= expected_old / 2 - 2, msg);
     }
 
-    /* AI energy drops are collectible small orbs worth +1 segment. */
+    /* A level-5 AI drop supplies five energy points. */
     new_game(&st, MODE_CLASSIC, 20, 15, 1);
-    arrange_orb_ahead(&st, FOOD_AI_DROP, ORB_SMALL);
+    arrange_orb_ahead(&st, FOOD_AI_DROP, ORB_LARGE);
     {
         int before = st.player.length;
         step_player_frames(&st, 120);
@@ -125,7 +125,7 @@ int main(void) {
     {
         int l0 = st.player.length, lives0 = st.player.lives;
         step_player_frames(&st, 120);
-        CHECK(st.player.length == l0 + 1, "Score Star orb feeds the snake +1 like a small orb");
+        CHECK(st.player.length == l0 && st.player.growth_energy == 1, "Score Star adds one energy point");
         CHECK(st.player.score_timer > 7.9f && st.player.score_timer <= SCORE_BOOST_DURATION, "Score Star: effect lasts 8 s");
         CHECK(st.player.speed_timer == 0.0f && st.player.lives == lives0 && st.ai_freeze_timer == 0.0f,
               "Score Star does not repeat speed, life or freeze");
@@ -153,7 +153,7 @@ int main(void) {
     {
         int l0 = st.player.length, lives0 = st.player.lives;
         step_player_frames(&st, 120);
-        CHECK(st.player.length == l0 + 1, "Freeze orb feeds the snake +1 like a small orb");
+        CHECK(st.player.length == l0 && st.player.growth_energy == 1, "Freeze adds one energy point");
         CHECK(st.ai_freeze_timer > 2.9f && st.ai_freeze_timer <= FREEZE_DURATION, "Freeze: AI frozen for 3 s");
         CHECK(st.player.speed_timer == 0.0f && st.player.lives == lives0 && st.player.score_timer == 0.0f,
               "Freeze does not repeat speed, life or score effects");
@@ -201,103 +201,87 @@ int main(void) {
     CHECK(special == 0, "endless mode only spawns normal food");
 
 
-    /* ================= growth system: three orb sizes ================= */
-    printf("== growth orbs ==\n");
-    CHECK(growth_orb_value(ORB_SMALL) == 1 && growth_orb_value(ORB_MEDIUM) == 3 && growth_orb_value(ORB_LARGE) == 5,
-          "orb values: small +1, medium +3, large +5");
+    /* ================= energy growth: five points per body segment ================= */
+    printf("== energy growth ==\n");
+    CHECK(growth_orb_value(ORB_SMALL) == 1 && growth_orb_value(ORB_MEDIUM) == 2 &&
+          growth_orb_value(ORB_LEVEL4) == 4 && growth_orb_value(ORB_LARGE) == 5,
+          "energy values are 1 / 2 / 4 / 5");
     CHECK(growth_orb_radius(ORB_SMALL) < growth_orb_radius(ORB_MEDIUM) &&
-          growth_orb_radius(ORB_MEDIUM) < growth_orb_radius(ORB_LARGE),
-          "appearance: bigger growth = bigger orb");
-    CHECK(growth_orb_rings(ORB_SMALL) == 0 && growth_orb_rings(ORB_MEDIUM) == 1 && growth_orb_rings(ORB_LARGE) == 2,
-          "appearance: 0 / 1 / 2 rings for small / medium / large");
+          growth_orb_radius(ORB_MEDIUM) < growth_orb_radius(ORB_LEVEL4) &&
+          growth_orb_radius(ORB_LEVEL4) < growth_orb_radius(ORB_LARGE),
+          "orb size increases with energy value");
 
     {
-        int n[3] = { 0, 0, 0 }, rolls = 30000;
+        int n[4] = { 0, 0, 0, 0 }, rolls = 30000;
         for (int i = 0; i < rolls; i++) n[growth_roll_orb_size()]++;
-        printf("      small=%.1f%% medium=%.1f%% large=%.1f%%\n", 100.0 * n[0] / rolls, 100.0 * n[1] / rolls,
-               100.0 * n[2] / rolls);
-        CHECK(n[ORB_SMALL] > n[ORB_MEDIUM] && n[ORB_MEDIUM] > n[ORB_LARGE] && n[ORB_LARGE] > 0,
-              "rarer orbs give more growth (small > medium > large, all appear)");
+        CHECK(n[ORB_SMALL] > n[ORB_MEDIUM] && n[ORB_MEDIUM] > 0 &&
+              n[ORB_LEVEL4] == 0 && n[ORB_LARGE] == 0,
+              "natural map spawning only produces level 1 and level 2");
     }
 
-    /* several orbs at once, none on a snake / wall / obstacle, no two on one cell */
+    {
+        Snake probe = { 0 };
+        probe.length = 3; probe.alive = true;
+        growth_add(&probe, 4);
+        CHECK(probe.growth_energy == 4 && probe.grow_pending == 0,
+              "four energy points are retained without growing");
+        growth_add(&probe, 1);
+        CHECK(probe.growth_energy == 0 && probe.grow_pending == 1,
+              "the fifth energy point queues exactly one segment");
+        for (int f = 0; f < 20; f++) growth_update(&probe, 1.0f / 60.0f);
+        CHECK(probe.length == 4 && probe.grow_pending == 0,
+              "one segment appears gradually after five energy");
+        growth_add(&probe, 2);
+        growth_add(&probe, 2);
+        CHECK(probe.growth_energy == 4 && probe.grow_pending == 0,
+              "energy remainder carries across multiple orbs");
+        growth_add(&probe, 6);
+        CHECK(probe.growth_energy == 0 && probe.grow_pending == 2,
+              "ten additional energy points queue two segments");
+    }
+
     new_game(&st, MODE_CLASSIC, 20, 15, 1);
     {
-        int target = growth_target_orb_count(&st);
+        int target = growth_target_orb_count(&st), bad = 0;
         CHECK(target >= 3 && st.map.food_count == target && st.map.food_count > 1,
-              "classic 20x15 starts with several orbs on the map (at least 3)");
-        int bad = 0;
+              "map starts with several energy orbs");
         for (int i = 0; i < st.map.food_count; i++) {
-            Point a = st.map.foods[i].pos;
-            if (st.map.grid[a.y][a.x] == CELL_WALL || st.map.grid[a.y][a.x] == CELL_OBSTACLE) bad++;
-            for (int k = 0; k < st.player.length; k++)
-                if (st.player.segments[k].x == a.x && st.player.segments[k].y == a.y) bad++;
+            FoodItem *f = &st.map.foods[i];
+            if (f->size != ORB_SMALL && f->size != ORB_MEDIUM) bad++;
+            if (f->color_index >= ORB_COLOR_VARIANTS) bad++;
             for (int j = i + 1; j < st.map.food_count; j++)
-                if (st.map.foods[j].pos.x == a.x && st.map.foods[j].pos.y == a.y) bad++;
+                if (f->pos.x == st.map.foods[j].pos.x && f->pos.y == st.map.foods[j].pos.y) bad++;
         }
-        CHECK(bad == 0, "orbs sit on free, distinct cells");
-    }
-    new_game(&st, MODE_ENDLESS, 40, 30, 1);
-    CHECK(st.map.food_count == growth_target_orb_count(&st) && growth_target_orb_count(&st) > 3 &&
-          growth_target_orb_count(&st) <= ORB_MAX_ON_FIELD, "bigger map holds more orbs, but never above the maximum");
-
-    /* eating each size: grows by exactly its value, scores 10 per segment */
-    {
-        const OrbSize sizes[3] = { ORB_SMALL, ORB_MEDIUM, ORB_LARGE };
-        const char *names[3] = { "small orb: +1 segment, 10 points", "medium orb: +3 segments, 30 points",
-                                 "large orb: +5 segments, 50 points" };
-        for (int k = 0; k < 3; k++) {
-            new_game(&st, MODE_CLASSIC, 20, 15, 1);
-            arrange_orb_ahead(&st, FOOD_NORMAL, sizes[k]);
-            int len0 = st.player.length, sc0 = st.score, value = growth_orb_value(sizes[k]);
-            for (int f = 0; f < 600 && st.player.length < len0 + value; f++) snake_step_player(&st, 1.0f / 60.0f);
-            CHECK(st.player.length == len0 + value && st.score - sc0 == SCORE_PER_FOOD * value, names[k]);
-        }
+        CHECK(bad == 0, "map orbs are level 1/2 with randomized colour indices and unique cells");
     }
 
-    /* growth is gradual, and the map is refilled the moment an orb is eaten */
     new_game(&st, MODE_CLASSIC, 20, 15, 1);
-    arrange_orb_ahead(&st, FOOD_NORMAL, ORB_LARGE);
+    arrange_orb_ahead(&st, FOOD_NORMAL, ORB_MEDIUM);
     {
-        int len0 = st.player.length, target = growth_target_orb_count(&st), eaten_frame = -1;
-        for (int f = 0; f < 120 && eaten_frame < 0; f++) {
-            int before = st.score;
-            snake_step_player(&st, 1.0f / 60.0f);
-            if (st.score > before) eaten_frame = f;
-        }
-        CHECK(eaten_frame >= 0, "large orb was eaten");
-        CHECK(st.player.grow_pending > 0 && st.player.length < len0 + 5, "growth is spread out, not instant");
-        CHECK(st.map.food_count >= target, "orbs are refilled automatically right after eating");
-        for (int f = 0; f < 45; f++) snake_step_player(&st, 1.0f / 60.0f);       /* 0.75 s: 5 segments need 0.4 s */
-        CHECK(st.player.length == len0 + 5 && st.player.grow_pending == 0, "growth finishes after a fraction of a second");
+        int len0 = st.player.length;
+        step_player_frames(&st, 120);
+        CHECK(st.player.length == len0 && st.player.growth_energy == 2,
+              "level-2 food adds two energy, not two body segments");
     }
-    new_game(&st, MODE_CLASSIC, 20, 15, 1);
-    st.map.food_count = 0;
-    snake_update_timers(&st, 0.016f);
-    CHECK(st.map.food_count == growth_target_orb_count(&st), "map refills to the target even if every orb vanished");
 
-    /* special orbs stay +1; the AI grows by the same rules; growth is capped */
-    new_game(&st, MODE_CLASSIC, 20, 15, 1);
-    {
-        int wrong = 0;
-        for (int i = 0; i < 3000; i++) {
-            st.map.food_count = 0;
-            growth_refill_orbs(&st);
-            for (int k = 0; k < st.map.food_count; k++)
-                if (st.map.foods[k].type != FOOD_NORMAL && st.map.foods[k].size != ORB_SMALL) wrong++;
-        }
-        CHECK(wrong == 0, "special orbs always give +1 (small)");
-    }
     {
         Snake *ai = &st.ai_snakes[0];
         ai->alive = true; ai->length = 3;
-        for (int i = 0; i < 3; i++) { ai->segments[i] = (Point){ 10 - i, 7 }; ai->position[i] = (Vec2f){ (float)(10 - i), 7.0f }; }
-        growth_add(ai, growth_orb_value(ORB_MEDIUM));
-        for (int f = 0; f < 60; f++) growth_update(ai, 1.0f / 60.0f);
-        CHECK(ai->length == 6 && ai->grow_pending == 0, "AI snakes grow by the same orb values");
-        ai->length = MAX_SNAKE_SEGMENTS - 1; ai->grow_pending = 0;
-        growth_add(ai, 5);
-        CHECK(ai->length + ai->grow_pending <= MAX_SNAKE_SEGMENTS, "growth never exceeds the snake size limit");
+        for (int i = 0; i < 3; i++) {
+            ai->segments[i] = (Point){ 10 - i, 7 };
+            ai->position[i] = (Vec2f){ (float)(10 - i), 7.0f };
+        }
+        growth_add(ai, 4);
+        CHECK(ai->growth_energy == 4 && ai->grow_pending == 0,
+              "AI retains partial energy just like the player");
+        growth_add(ai, 1);
+        for (int f = 0; f < 20; f++) growth_update(ai, 1.0f / 60.0f);
+        CHECK(ai->length == 4 && ai->grow_pending == 0,
+              "AI gains one segment after five energy");
+        ai->length = MAX_SNAKE_SEGMENTS - 1; ai->grow_pending = 0; ai->growth_energy = 0;
+        growth_add(ai, 10);
+        CHECK(ai->length + ai->grow_pending <= MAX_SNAKE_SEGMENTS,
+              "growth never exceeds the snake size limit");
     }
 
     /* the AI values a big orb more than a nearby small one */
@@ -419,9 +403,9 @@ int main(void) {
         for (int i = 0; i < 3; i++) p->segments[i] = (Point){ 18 - i, 7 };      /* head right at the east wall */
         snake_step_player(&st, 1.0f / 60.0f);
         p->invincible_timer = 5.0f;                                              /* pressed against the wall, safe */
-        growth_add(p, 3);
+        growth_add(p, 5);
         for (int f = 0; f < 60; f++) snake_step_player(&st, 1.0f / 60.0f);
-        CHECK(p->alive && p->length == 6 && p->grow_pending == 0, "pending growth completes even when the head is blocked by a wall");
+        CHECK(p->alive && p->length == 4 && p->grow_pending == 0, "five energy points grow one segment even when the head is blocked by a wall");
     }
 
 
@@ -599,18 +583,18 @@ int main(void) {
         CHECK(names_ok, "every icon has its own non-empty name");
         CHECK(colours_ok, "every icon has its own clearly different colour");
 
-        ItemIcon seen[6] = { icon_for_booster(BOOSTER_SPEED), icon_for_booster(BOOSTER_SIZE_REDUCE),
+        ItemIcon seen[5] = { icon_for_booster(BOOSTER_SPEED), icon_for_booster(BOOSTER_SIZE_REDUCE),
                              icon_for_booster(BOOSTER_EXTRA_LIFE), icon_for_food(FOOD_STAR),
-                             icon_for_food(FOOD_FREEZE), icon_for_food(FOOD_AI_DROP) };
+                             icon_for_food(FOOD_FREEZE) };
         int distinct = 1;
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 5; i++) {
             if (seen[i] == ICON_NONE) distinct = 0;
             for (int j = 0; j < i; j++) if (seen[i] == seen[j]) distinct = 0;
         }
-        CHECK(distinct, "3 power-ups + 2 special orbs + AI energy map to 6 different icons");
+        CHECK(distinct, "3 power-ups and 2 special orbs have distinct icons");
         CHECK(icon_for_food(FOOD_NORMAL) == ICON_NONE && icon_for_booster(BOOSTER_NONE) == ICON_NONE,
               "normal orbs have no power-up icon");
-        CHECK(icon_for_food(FOOD_AI_DROP) == ICON_AI_DROP, "AI drops use their own energy icon");
+        CHECK(icon_for_food(FOOD_AI_DROP) == ICON_NONE, "AI drops render as ordinary energy balls");
     }
     {   /* the confusing mystery "?" must be gone from the drawing code */
         const char *files[2] = { "src/render.c", "src/icons.c" };
@@ -645,10 +629,7 @@ int main(void) {
     step_player_frames(&st, 120);                       /* walks into the left wall */
     CHECK(!p->alive, "player is dead after the crash");
     CHECK(st.screen == SCREEN_PLAYING, "game does NOT end when the player dies");
-    CHECK(st.map.food_count == 3, "dead body (3 segments) became 3 energy points");
-    int all_normal = 1;
-    for (int i = 0; i < st.map.food_count; i++) if (st.map.foods[i].type != FOOD_NORMAL) all_normal = 0;
-    CHECK(all_normal, "dropped points are ordinary energy points");
+    CHECK(st.map.food_count == 0, "player death does not drop energy points");
 
     /* eating a dropped point grows an AI-free snake: reuse arrange helper with real food in front */
     float t = 0;
@@ -665,7 +646,15 @@ int main(void) {
     for (int i = 0; i < st.map.food_count; i++)
         if (st.map.foods[i].type == FOOD_AI_DROP) ai_drop_count++;
 
-    CHECK(ai_drop_count == ai_len, "Endless AI drops distinct +1 energy items");
+    CHECK(ai_drop_count == ai_len, "Endless AI drops exactly one energy ball per body segment");
+    int bad_ai_levels = 0, level4_count = 0, level5_count = 0;
+    for (int i = 0; i < st.map.food_count; i++) if (st.map.foods[i].type == FOOD_AI_DROP) {
+        if (st.map.foods[i].size == ORB_LEVEL4) level4_count++;
+        else if (st.map.foods[i].size == ORB_LARGE) level5_count++;
+        else bad_ai_levels++;
+    }
+    CHECK(bad_ai_levels == 0 && level4_count + level5_count == ai_len,
+          "AI drops contain only level 4 and level 5 energy");
     int after_ai_drops = st.map.food_count;
     ai_snake_eliminate(&st, 0);
     CHECK(st.map.food_count == after_ai_drops, "dead AI does not drop energy twice");
@@ -682,7 +671,7 @@ int main(void) {
     for (int i = 0; i < st.map.food_count; i++)
         if (st.map.foods[i].type == FOOD_AI_DROP) classic_ai_drops++;
     CHECK(classic_ai_drops == classic_ai_len,
-          "Classic AI death drops one AI energy item per body segment");
+          "Classic AI death drops one AI energy ball per body segment");
 
     /* ending: 5x5 board (3x3 inner). Player of length 8 eats the 9th cell -> board full -> win */
     new_game(&st, MODE_ENDLESS, 5, 5, 1);

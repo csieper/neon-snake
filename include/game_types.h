@@ -46,16 +46,19 @@
 #define SCORE_BOOST_MULTIPLIER 2.0f
 #define FREEZE_DURATION        3.0f   /* seconds the AI snakes stay frozen         */
 
-/* ---- Growth system: three sizes of energy orb ---- */
-#define ORB_VALUE_SMALL        1      /* segments gained from a small orb          */
-#define ORB_VALUE_MEDIUM       3      /* ... from a medium orb                     */
-#define ORB_VALUE_LARGE        5      /* ... from a large orb                      */
-#define ORB_CHANCE_MEDIUM      30     /* percent per spawn; small is the remaining 60% */
-#define ORB_CHANCE_LARGE       10     /* percent per spawn (rarest, biggest reward) */
-#define ORB_MIN_ON_FIELD       3      /* always at least this many orbs on the map */
-#define ORB_MAX_ON_FIELD       12     /* ... and never refill beyond this many     */
-#define ORB_CELLS_PER_ORB      60     /* about one orb per this many free cells    */
-#define GROWTH_STEP_INTERVAL   0.08f  /* seconds between two new tail segments     */
+/* ---- Energy orb system ---- */
+#define ORB_VALUE_SMALL           1
+#define ORB_VALUE_MEDIUM          2
+#define ORB_VALUE_LEVEL4          4
+#define ORB_VALUE_LARGE           5
+#define ORB_CHANCE_MEDIUM        30
+#define AI_DROP_LEVEL4_CHANCE    20
+#define ORB_COLOR_VARIANTS        7
+#define GROWTH_ENERGY_PER_SEGMENT 5
+#define ORB_MIN_ON_FIELD          3
+#define ORB_MAX_ON_FIELD         12
+#define ORB_CELLS_PER_ORB        60
+#define GROWTH_STEP_INTERVAL    0.08f
 
 /* ---- Continuous movement ---- */
 #define SEGMENT_SPACING        0.72f  /* distance between body segments (cells)    */
@@ -94,8 +97,8 @@ typedef enum { MODE_CLASSIC = 0, MODE_ENDLESS } GameMode;
  * speed and extra life are NOT repeated here, they are the job of the power-ups. */
 typedef enum { FOOD_NORMAL = 0, FOOD_STAR, FOOD_FREEZE, FOOD_AI_DROP } FoodType;
 
-/* Growth orb size: how many segments the snake gains when it eats the orb. */
-typedef enum { ORB_SMALL = 0, ORB_MEDIUM, ORB_LARGE } OrbSize;
+/* Energy levels represented by orb size: 1, 2, 4 and 5. */
+typedef enum { ORB_SMALL = 0, ORB_MEDIUM, ORB_LEVEL4, ORB_LARGE } OrbSize;
 
 typedef struct { int x; int y; } Point;
 
@@ -108,7 +111,8 @@ typedef struct {
 typedef struct {
     Point pos;
     FoodType type;           /* normal / speed / life special effect              */
-    OrbSize size;            /* how much growth it gives (and how it looks)       */
+    OrbSize size;            /* energy value and visual size                     */
+    unsigned char color_index;/* randomized palette entry (0..6)                 */
 } FoodItem;
 
 /*
@@ -137,7 +141,8 @@ typedef struct {
     float progress;                           /* 0..1 phase towards the next step */
     float respawn_timer;                      /* AI: time since death */
 
-    int   grow_pending;                       /* segments still to be added (growth system) */
+    int   growth_energy;                      /* retained energy, 0..4                     */
+    int   grow_pending;                       /* segments still to be added                */
     float grow_timer;                         /* time since the last segment was added      */
     bool  mouse_steer;                        /* player: steering with the mouse right now  */
     Point ai_decision_cell;                   /* AI: cell where it last chose a direction   */
