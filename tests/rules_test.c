@@ -22,6 +22,7 @@
 
 bool IsKeyPressed(int key) { (void)key; return false; }
 bool IsKeyDown(int key)    { (void)key; return false; }   /* fake keyboard: no key held */
+bool IsMouseButtonDown(int button) { (void)button; return false; }
 int  GetMouseX(void)       { return 0; }                   /* fake mouse */
 int  GetMouseY(void)       { return 0; }
 Vector2 GetMouseDelta(void) { return (Vector2){ 0.0f, 0.0f }; }   /* the mouse never moves */

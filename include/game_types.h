@@ -129,6 +129,9 @@ typedef struct {
     float heading;
     float target_heading;
     float move_speed;
+    int minimum_length;                 /* ???????????????? */
+    float manual_boost_timer;           /* ??????????? */
+    bool manual_boost;                  /* ???????????? */
     bool continuous_initialized;
     int   length;
     Direction dir;                            /* direction of the last step */

@@ -37,14 +37,22 @@ static void handle_player_hit(GameState *state) {
 
     /* The move that caused this hit is cancelled: put every segment back where it was before
      * this tick. Without this the continuous head keeps travelling through walls. */
-    for (int i = 0; i < p->length; i++) p->position[i] = p->previous_position[i];
+    for (int i = 0; i < p->length; i++) {
+        p->position[i] = p->previous_position[i];
+        p->segments[i] = (Point){
+            (int)lroundf(p->position[i].x),
+            (int)lroundf(p->position[i].y)
+        };
+        p->prev_segments[i] = p->segments[i];
+    }
 
-    if (p->invincible_timer > 0.0f) return;           /* still protected after losing a life */
+    if (p->invincible_timer > 0.0f) return;
 
-    if (p->lives > 1) {                               /* Extra Life: lose one, re-lay the snake safely */
+    /* Extra Life: keep the current position and movement state. */
+    if (p->lives > 1) {
         p->lives--;
         p->invincible_timer = INVINCIBLE_DURATION;
-        relocate_player(state);
+        p->respawn_timer = 0.0f;
         return;
     }
 
@@ -233,6 +241,9 @@ static void setup_snake_body(Snake *s, const SpawnPlan *plan) {
     snake_dir_delta(plan->dir, &dx, &dy);
 
     s->length = plan->len;
+    s->minimum_length = plan->len;
+    s->manual_boost_timer = 0.0f;
+    s->manual_boost = false;
     s->dir = plan->dir;
     s->next_dir = plan->dir;
     s->alive = true;
@@ -328,30 +339,19 @@ void snake_drop_as_food(GameState *state, const Snake *s) {
 void snake_drop_ai_as_food(GameState *state, const Snake *s) {
     if (!state || !s || !state->map.grid) return;
 
-    int inner_w = state->map.width - 2;
-    int inner_h = state->map.height - 2;
-    int inner_cells = inner_w * inner_h;
-
     for (int i = 0; i < s->length && state->map.food_count < state->map.food_cap; i++) {
         Point p = s->segments[i];
+
         if (p.x < 1) p.x = 1;
         if (p.y < 1) p.y = 1;
         if (p.x > state->map.width - 2) p.x = state->map.width - 2;
         if (p.y > state->map.height - 2) p.y = state->map.height - 2;
 
-        OrbSize size = (rand() % 100 < AI_DROP_LEVEL4_CHANCE) ? ORB_LEVEL4 : ORB_LARGE;
-        if (map_add_orb(&state->map, p, FOOD_AI_DROP, size)) continue;
+        OrbSize size = (rand() % 100 < AI_DROP_LEVEL4_CHANCE)
+            ? ORB_LEVEL4 : ORB_LARGE;
 
-        /* ?????????????????????????????? */
-        if (inner_cells > 0) {
-            int start = rand() % inner_cells;
-            for (int k = 0; k < inner_cells; k++) {
-                int idx = (start + k) % inner_cells;
-                Point q = { 1 + idx % inner_w, 1 + idx / inner_w };
-                if (map_food_index_at(&state->map, q.x, q.y) >= 0) continue;
-                if (map_add_orb(&state->map, q, FOOD_AI_DROP, size)) break;
-            }
-        }
+        /* Only drop at the original body segment position. */
+        map_add_orb(&state->map, p, FOOD_AI_DROP, size);
     }
 }
 
@@ -447,10 +447,24 @@ void snake_step_player(GameState *state, float dt) {
     for (int i = 0; i < p->length; i++)
         p->previous_position[i] = p->position[i];
 
+    /* Hold the left mouse button to trade body length for temporary speed. */
+    p->manual_boost = false;
+    if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && p->length > p->minimum_length) {
+        p->manual_boost_timer += dt;
+        while (p->manual_boost_timer >= 1.0f && p->length > p->minimum_length) {
+            p->length--;
+            p->manual_boost_timer -= 1.0f;
+        }
+        p->manual_boost = (p->length > p->minimum_length);
+    } else {
+        p->manual_boost_timer = 0.0f;
+    }
+
     float interval = snake_step_interval(p, state->current_level, false);
     if (interval < 0.01f) interval = 0.01f;
 
     float speed = 1.0f / interval;
+    if (p->manual_boost) speed *= 1.5f;
     p->move_speed = speed;
 
     snake_continuous_update(
