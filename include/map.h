@@ -21,11 +21,13 @@ void map_sync_state(GameState *state);   /* convenience wrapper over map_sync_en
 
 /* Food list: any number of foods can be on the map (endless mode drops many). */
 int  map_food_index_at(const GameMap *map, int x, int y);      /* -1 if none */
-bool map_add_food(GameMap *map, Point pos, FoodType type);
+bool map_add_orb(GameMap *map, Point pos, FoodType type, OrbSize size);
+bool map_add_food(GameMap *map, Point pos, FoodType type);     /* small orb */
 void map_remove_food(GameMap *map, int index);
 
-/* Pick a random empty cell for food / a booster (call map_sync_state first). */
-bool map_spawn_food(GameMap *map, FoodType type, Point *out_pos);
+/* Pick a random empty cell for an orb / a booster (call map_sync_state first). */
+bool map_spawn_orb(GameMap *map, FoodType type, OrbSize size, Point *out_pos);
+bool map_spawn_food(GameMap *map, FoodType type, Point *out_pos);   /* small orb */
 bool map_spawn_booster_pos(const GameMap *map, Point *out_pos);
 
 bool map_is_inside(const GameMap *map, int x, int y);

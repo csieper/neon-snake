@@ -1,13 +1,15 @@
-﻿/*
+/*
  * main.c - window, main loop and high-score file.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <time.h>
 #include "raylib.h"
 #include "game_types.h"
 #include "map.h"
+#include "world.h"
 #include "snake.h"
 #include "booster.h"
 #include "ai_snake.h"
@@ -35,6 +37,12 @@
 #define WINDOW_W 1100
 #define WINDOW_H 720
 
+/*
+ * Windows: detach the input method (IME) so typing WASD with a Chinese IME active does not
+ * pop up composition windows. Called once at start and whenever the window regains focus.
+ * (It used to run on EVERY frame: a LoadLibraryA call 60-240 times a second that never
+ * released the DLL.)
+ */
 static void disable_window_ime(void) {
 #if defined(_WIN32)
     HWND hwnd = (HWND)GetWindowHandle();
@@ -48,6 +56,7 @@ static void disable_window_ime(void) {
                 memcpy(&fn, &raw, sizeof(fn));
                 fn(hwnd, NULL);
             }
+            FreeLibrary(imm);                      /* balance LoadLibraryA */
         }
     }
 #endif
@@ -71,6 +80,16 @@ static void save_high_score(int hs) {
 }
 
 static bool start_new_session(GameState *state, int width, int height, int level, bool keep_progress) {
+    if (state->mode == MODE_INFINITE) {
+        map_free(&state->map);
+        unsigned int seed = (unsigned int)time(NULL) ^ (unsigned int)rand();
+        world_init(&state->world, seed);
+        snake_init_for_level(state, INFINITE_DEFAULT_LEVEL, keep_progress);
+        state->screen = SCREEN_PLAYING;
+        return true;
+    }
+
+    world_free(&state->world);
     if (width < MIN_MAP_SIZE) width = MIN_MAP_SIZE;
     if (height < MIN_MAP_SIZE) height = MIN_MAP_SIZE;
     if (!map_init(&state->map, width, height)) return false;
@@ -125,17 +144,40 @@ static void update_playing(GameState *state, RenderAudio *audio, float dt) {
     int prev_ai_alive = count_alive_ai(state);
     bool prev_player_alive = state->player.alive;
 
-    int ox = 0, oy = 0, cs = 20;
-    if (state->map.grid && state->map.width > 0 && state->map.height > 0) {
-        compute_board_layout(state, GetScreenWidth(), GetScreenHeight(), &ox, &oy, &cs);
-    }
+    if (state->mode == MODE_INFINITE) {
+        Camera2D cam = render_build_infinite_camera(state, GetScreenWidth(), GetScreenHeight());
+        Vector2 mw = GetScreenToWorld2D(GetMousePosition(), cam);
+        float wx = mw.x / (float)INFINITE_CELL_SIZE - 0.5f;
+        float wy = mw.y / (float)INFINITE_CELL_SIZE - 0.5f;
 
-    snake_handle_player_input(&state->player, ox, oy, cs);
-    snake_step_player(state, dt);
-    ai_snake_update(state, dt);
-    booster_update(state, dt);
-    snake_update_timers(state, dt);
-    map_sync_state(state);
+        snake_handle_player_input_world(&state->player, wx, wy);
+        snake_step_player(state, dt);
+        ai_snake_update(state, dt);
+        booster_update(state, dt);
+        snake_update_timers(state, dt);
+        world_update(&state->world, &state->player);
+
+        /* Smooth Camera2D target tracking of the player snake head. */
+        float hx = state->player.continuous_initialized
+            ? state->player.position[0].x : (float)state->player.segments[0].x;
+        float hy = state->player.continuous_initialized
+            ? state->player.position[0].y : (float)state->player.segments[0].y;
+        float alpha = 1.0f - expf(-10.0f * dt);
+        state->camera_target.x += (hx - state->camera_target.x) * alpha;
+        state->camera_target.y += (hy - state->camera_target.y) * alpha;
+    } else {
+        int ox = 0, oy = 0, cs = 20;
+        if (state->map.grid && state->map.width > 0 && state->map.height > 0) {
+            compute_board_layout(state, GetScreenWidth(), GetScreenHeight(), &ox, &oy, &cs);
+        }
+
+        snake_handle_player_input(&state->player, ox, oy, cs);
+        snake_step_player(state, dt);
+        ai_snake_update(state, dt);
+        booster_update(state, dt);
+        snake_update_timers(state, dt);
+        map_sync_state(state);
+    }
 
     if (state->score > prev_score) render_play_eat(audio);
     if (state->player.speed_timer > prev_speed || state->player.lives > prev_lives) render_play_booster(audio);
@@ -163,6 +205,8 @@ int main(void) {
     state.setup_h[MODE_CLASSIC] = DEFAULT_MAP_HEIGHT;
     state.setup_w[MODE_ENDLESS] = ENDLESS_DEFAULT_WIDTH;
     state.setup_h[MODE_ENDLESS] = ENDLESS_DEFAULT_HEIGHT;
+    state.setup_w[MODE_INFINITE] = DEFAULT_MAP_WIDTH;
+    state.setup_h[MODE_INFINITE] = DEFAULT_MAP_HEIGHT;
     int input_w = state.setup_w[state.mode], input_h = state.setup_h[state.mode], active_field = 0;
 
     SetConfigFlags(FLAG_VSYNC_HINT | FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE);
@@ -176,8 +220,12 @@ int main(void) {
     render_audio_init(&audio);
 
     bool should_quit = false;
+    bool was_focused = true;
     while (!WindowShouldClose() && !should_quit) {
-        disable_window_ime();
+        bool focused = IsWindowFocused();
+        if (focused && !was_focused) disable_window_ime();    /* e.g. after Alt+Tab */
+        was_focused = focused;
+
         float dt = GetFrameTime();
         if (dt > 0.05f) dt = 0.05f;
 
@@ -196,6 +244,7 @@ int main(void) {
 
     save_high_score(state.high_score);
     map_free(&state.map);
+    world_free(&state.world);
     render_audio_free(&audio);
     CloseWindow();
     return 0;

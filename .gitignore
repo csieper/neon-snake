@@ -3,12 +3,25 @@
 *.d
 *.exe
 neon_snake
-tests/*_test
 tests/rules_test
 tests/smooth_test
+
 # runtime data
 highscore.dat
+
 # local copy of the raylib SDK (download it, don't commit it)
 libs/
+
+# editor / manual backups and scratch files
+*.bak
+*.bak_*
+*.backup
+backup_before_*/
+snake_sources.txt
+
 # web build
 web/
+
+*.exe
+*.o
+*.d

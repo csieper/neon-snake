@@ -1,0 +1,4 @@
+# keep source files LF in the repo; Windows batch files stay CRLF
+* text=auto
+*.bat text eol=crlf
+*.wav binary

@@ -19,11 +19,33 @@
 #define MAX_LIVES              3
 #define INITIAL_LIVES          1
 #define SCORE_PER_FOOD         10
-#define SPEED_BOOST_DURATION   5.0f   /* seconds */
-#define SPEED_BOOST_FACTOR     0.65f  /* step-interval multiplier while boosted (<1 = faster) */
-#define SPEED_SCORE_MULTIPLIER 1.5f
-#define SIZE_REDUCE_AMOUNT     3      /* segments removed by a Size Reducer */
 #define MIN_SNAKE_LENGTH       2
+
+/* ---- Infinite World mode (v8.0: 16x16 chunk-based world) ---- */
+#define WORLD_CHUNK_SIZE            16     /* cells per chunk edge (16x16) */
+#define WORLD_ACTIVE_RADIUS         2      /* generate chunks within Chebyshev radius (5x5=25) */
+#define WORLD_UNLOAD_RADIUS         4      /* recycle unoccupied chunks strictly beyond this radius */
+#define WORLD_HASH_BUCKETS          128    /* hash table bucket count for loaded chunks */
+#define WORLD_SPAWN_SAFE_RADIUS     4      /* obstacle-free Manhattan radius around world origin (0,0) */
+#define WORLD_CHUNK_OBSTACLE_RATIO  0.03f  /* ~3% obstacle density per chunk */
+#define WORLD_CHUNK_FOOD_MIN        2      /* minimum food orbs spawned per new chunk */
+#define WORLD_CHUNK_FOOD_MAX        4      /* maximum food orbs spawned per new chunk */
+#define WORLD_CHUNK_FOOD_CAP        64     /* food array capacity per chunk (headroom for drops) */
+#define INFINITE_DEFAULT_LEVEL      2      /* speed tier used by Infinite World */
+#define INFINITE_AI_COUNT           1      /* AI snakes active in Infinite World (v9.0) */
+#define INFINITE_AI_WINDOW_RADIUS   16     /* local BFS/flood-fill half-size (33x33 window) */
+#define INFINITE_AI_SPAWN_DIST      8      /* preferred cell offset from player when spawning AI */
+
+/* ---- Power-ups (the three required boosters; the type is rolled with rand()) ---- */
+#define SPEED_BOOST_DURATION   5.0f   /* Speed Boost: seconds                               */
+#define SPEED_BOOST_FACTOR     0.65f  /* step-interval multiplier while boosted (<1 = faster) */
+#define SPEED_SCORE_MULTIPLIER 1.5f   /* Speed Boost: risk / reward, score x1.5             */
+#define SIZE_REDUCE_AMOUNT     3      /* Shrink: segments cut off (they drop as small orbs) */
+#define SHRINK_MIN_LENGTH      4      /* Shrink never cuts the snake shorter than this      */
+#define SHRINK_MIN_USEFUL      7      /* ... and is not offered to a player shorter than this */
+#define BOOSTER_WEIGHT_SPEED   40     /* chance in % to roll Speed Boost                    */
+#define BOOSTER_WEIGHT_SHRINK  35     /* ... Shrink; Extra Life gets the remaining 25%      */
+#define BOOSTER_LIFETIME       12.0f  /* an uncollected power-up disappears after this long */
 #define INVINCIBLE_DURATION    2.0f   /* seconds of safety after losing a life */
 #define AI_INTERVAL_SCALE      1.15f  /* AI is slightly slower than the player */
 #define AI_RESPAWN_COOLDOWN    4.0f
@@ -33,9 +55,34 @@
 
 /* ---- Special food (classic mode only). Chances are per food spawn, in percent;
  *      the remaining chance (80%) is a normal food, so each special food is rarer. */
-#define SPECIAL_SPEED_CHANCE   12     /* gold food: speed boost                    */
-#define SPECIAL_LIFE_CHANCE     8     /* red food:  +1 life                        */
-#define SPECIAL_SPEED_DURATION 2.0f   /* seconds of speed from a gold food         */
+#define SPECIAL_STAR_CHANCE    10     /* Score Star orb: score x2 for a while      */
+#define SPECIAL_FREEZE_CHANCE  10     /* Freeze orb: AI snakes stop for a while    */
+#define SCORE_BOOST_DURATION   8.0f   /* seconds of Score Star                     */
+#define SCORE_BOOST_MULTIPLIER 2.0f
+#define FREEZE_DURATION        3.0f   /* seconds the AI snakes stay frozen         */
+
+/* ---- Energy orb system ---- */
+#define ORB_VALUE_SMALL           1
+#define ORB_VALUE_MEDIUM          2
+#define ORB_VALUE_LEVEL4          4
+#define ORB_VALUE_LARGE           5
+#define ORB_CHANCE_MEDIUM        30
+#define AI_DROP_LEVEL4_CHANCE    20
+#define ORB_COLOR_VARIANTS        7
+#define GROWTH_ENERGY_PER_SEGMENT 5
+#define ORB_MIN_ON_FIELD          3
+#define ORB_MAX_ON_FIELD         12
+#define ORB_CELLS_PER_ORB        60
+#define GROWTH_STEP_INTERVAL    0.08f
+
+/* ---- Continuous movement ---- */
+#define SEGMENT_SPACING        0.72f  /* distance between body segments (cells)    */
+#define PLAYER_TURN_RADIUS     1.0f   /* cells: the player's turning circle stays the same at any speed
+                                         (turn rate = speed / radius; a fixed rate made a boosted snake
+                                          swing 4.5 cells wide on level 3) */
+#define AI_TURN_RADIUS         0.35f  /* cells: AI turns this tightly at any speed (turn rate = speed / radius) */
+#define SELF_HIT_FIRST_SEGMENT 4      /* the first segments behind the head can't be "hit": when
+                                         turning, they swing right past the head by design */
 
 /* ---- Endless mode ---- */
 #define ENDLESS_LEVEL          2      /* speed / AI skill used by endless mode     */
@@ -59,9 +106,14 @@ typedef enum {
     SCREEN_CONFIRM_QUIT          /* "leave the game?" dialog, game is frozen */
 } GameScreenState;
 
-typedef enum { MODE_CLASSIC = 0, MODE_ENDLESS } GameMode;
+typedef enum { MODE_CLASSIC = 0, MODE_ENDLESS, MODE_INFINITE } GameMode;
 
-typedef enum { FOOD_NORMAL = 0, FOOD_SPEED, FOOD_LIFE } FoodType;
+/* Orb effect: normal orbs only feed the snake. The two special orbs add an effect of their own;
+ * speed and extra life are NOT repeated here, they are the job of the power-ups. */
+typedef enum { FOOD_NORMAL = 0, FOOD_STAR, FOOD_FREEZE, FOOD_AI_DROP } FoodType;
+
+/* Energy levels represented by orb size: 1, 2, 4 and 5. */
+typedef enum { ORB_SMALL = 0, ORB_MEDIUM, ORB_LEVEL4, ORB_LARGE } OrbSize;
 
 typedef struct { int x; int y; } Point;
 
@@ -73,15 +125,42 @@ typedef struct {
 
 typedef struct {
     Point pos;
-    FoodType type;
+    FoodType type;           /* normal / speed / life special effect              */
+    OrbSize size;            /* energy value and visual size                     */
+    unsigned char color_index;/* randomized palette entry (0..6)                 */
 } FoodItem;
 
 /*
- * One snake (player or AI).
- * `progress` is the snake's OWN animation phase (0..1) between its previous
- * logical cell and its current one. Every snake owns its progress, because
- * every snake moves on its own clock. Sharing one value between snakes was
- * what made the AI look like it was stuttering.
+ * One 16x16 chunk of the Infinite World (allocated dynamically with malloc/calloc).
+ * Coordinates (cx, cy) are signed and support negative, zero, and positive values.
+ */
+typedef struct WorldChunk {
+    int cx;
+    int cy;
+    CellType cells[WORLD_CHUNK_SIZE][WORLD_CHUNK_SIZE]; /* [local_y][local_x]: static terrain */
+    FoodItem *foods;                                    /* malloc'd food list (world coordinates) */
+    int food_count;
+    int food_cap;
+    struct WorldChunk *next;                            /* hash bucket chain */
+} WorldChunk;
+
+/*
+ * Dynamic chunk-based world manager (zero global variables).
+ * Stored inside GameState and freed cleanly on session restart or exit.
+ */
+typedef struct {
+    WorldChunk *buckets[WORLD_HASH_BUCKETS];
+    int chunk_count;
+    unsigned int seed;
+    int active_radius;
+    int unload_radius;
+    int total_chunks_generated;
+    int total_chunks_unloaded;
+} InfiniteWorld;
+
+/*
+ * One snake (player or AI). Every snake owns all of its movement state, so the
+ * player and each AI move independently of one another.
  */
 typedef struct {
     Point segments[MAX_SNAKE_SEGMENTS];       /* logical cells, [0] = head */
@@ -93,6 +172,9 @@ typedef struct {
     float heading;
     float target_heading;
     float move_speed;
+    int minimum_length;                 /* minimum allowed length for manual boost */
+    float manual_boost_timer;           /* accumulates hold duration for manual boost */
+    bool manual_boost;                  /* true while manual mouse-hold boost is active */
     bool continuous_initialized;
     int   length;
     Direction dir;                            /* direction of the last step */
@@ -100,9 +182,17 @@ typedef struct {
     bool  alive;
     int   lives;
     float invincible_timer;
-    float speed_timer;                        /* >0 while a Speed Booster is active */
+    float speed_timer;                        /* >0 while a Speed Boost is active */
+    float score_timer;                        /* >0 while a Score Star is active  */
     float progress;                           /* 0..1 phase towards the next step */
     float respawn_timer;                      /* AI: time since death */
+
+    int   growth_energy;                      /* retained energy, 0..4                     */
+    int   grow_pending;                       /* segments still to be added                */
+    float grow_timer;                         /* time since the last segment was added      */
+    bool  mouse_steer;                        /* player: steering with the mouse right now  */
+    Point ai_decision_cell;                   /* AI: cell where it last chose a direction   */
+    Point ai_target_cell;                     /* AI: cell centre it is steering towards     */
 } Snake;
 
 typedef struct {
@@ -110,6 +200,7 @@ typedef struct {
     Point pos;
     BoosterType spawned_type;/* decided with rand() when it spawns */
     float spawn_timer;
+    float life_timer;        /* time left before an uncollected power-up disappears */
 } BoosterManager;
 
 typedef struct {
@@ -130,13 +221,16 @@ typedef struct {
 typedef struct {
     GameScreenState screen;
     GameMode mode;
-    int setup_w[2], setup_h[2];   /* menu map size remembered per mode (index = GameMode) */
+    int setup_w[3], setup_h[3];   /* menu map size remembered per mode (index = GameMode) */
     int current_level;
     int score, high_score, foods_eaten;
     GameMap map;
+    InfiniteWorld world;          /* used when mode == MODE_INFINITE */
+    Vec2f camera_target;          /* world-space cell position tracked by Camera2D */
     Snake player;
     Snake ai_snakes[MAX_AI_SNAKES];
     int active_ai_count;
+    float ai_freeze_timer;   /* >0: the AI snakes are frozen (Freeze orb eaten by the player) */
     BoosterManager booster;
 } GameState;
 
