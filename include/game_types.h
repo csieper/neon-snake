@@ -14,7 +14,7 @@
 #define ENDLESS_DEFAULT_WIDTH  40
 #define ENDLESS_DEFAULT_HEIGHT 30
 #define MAX_SNAKE_SEGMENTS     1024
-#define MAX_AI_SNAKES          2
+#define MAX_AI_SNAKES          10
 #define MAX_LEVELS             3
 #define MAX_LIVES              3
 #define INITIAL_LIVES          1
@@ -32,7 +32,7 @@
 #define WORLD_CHUNK_FOOD_MAX        4      /* maximum food orbs spawned per new chunk */
 #define WORLD_CHUNK_FOOD_CAP        64     /* food array capacity per chunk (headroom for drops) */
 #define INFINITE_DEFAULT_LEVEL      2      /* speed tier used by Infinite World */
-#define INFINITE_AI_COUNT           1      /* AI snakes active in Infinite World (v9.0) */
+#define INFINITE_AI_COUNT          10      /* AI snakes active in Infinite World (v9.0) */
 #define INFINITE_AI_WINDOW_RADIUS   16     /* local BFS/flood-fill half-size (33x33 window) */
 #define INFINITE_AI_SPAWN_DIST      8      /* preferred cell offset from player when spawning AI */
 

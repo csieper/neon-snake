@@ -31,6 +31,7 @@ WorldChunk *world_get_or_create_chunk(InfiniteWorld *world, int cx, int cy);
 
 /* Generate missing chunks near the player's head and unload distant unoccupied chunks. */
 void world_update(InfiniteWorld *world, const Snake *player);
+void world_update_with_snakes(InfiniteWorld *world, const Snake *player, const Snake *ai_snakes, int ai_count);
 
 /* Returns true if any segment of `snake` currently occupies chunk (cx, cy). */
 bool world_chunk_has_snake(int cx, int cy, const Snake *snake);

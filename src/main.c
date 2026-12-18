@@ -1,4 +1,4 @@
-/*
+﻿/*
  * main.c - window, main loop and high-score file.
  */
 #include <stdio.h>
@@ -155,7 +155,7 @@ static void update_playing(GameState *state, RenderAudio *audio, float dt) {
         ai_snake_update(state, dt);
         booster_update(state, dt);
         snake_update_timers(state, dt);
-        world_update(&state->world, &state->player);
+        world_update_with_snakes(&state->world, &state->player, state->ai_snakes, state->active_ai_count);
 
         /* Smooth Camera2D target tracking of the player snake head. */
         float hx = state->player.continuous_initialized
@@ -182,7 +182,7 @@ static void update_playing(GameState *state, RenderAudio *audio, float dt) {
     if (state->score > prev_score) render_play_eat(audio);
     if (state->player.speed_timer > prev_speed || state->player.lives > prev_lives) render_play_booster(audio);
     if (state->player.lives < prev_lives && state->player.alive) render_play_shield(audio);
-    if (count_alive_ai(state) < prev_ai_alive) render_play_ai_down(audio);
+
     if (prev_player_alive && !state->player.alive && state->mode == MODE_ENDLESS) render_play_lose(audio);
 }
 
@@ -249,3 +249,4 @@ int main(void) {
     CloseWindow();
     return 0;
 }
+

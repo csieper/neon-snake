@@ -260,33 +260,60 @@ static bool infinite_cell_free_for_spawn(const GameState *state, int wx, int wy)
 
 static bool find_infinite_spawn_plan(const GameState *state, Point pref, Direction dir, int len,
                                      SpawnPlan *out) {
-    const Direction tries[5] = { dir, DIR_LEFT, DIR_RIGHT, DIR_UP, DIR_DOWN };
-    const int search_r = 10;
-    for (int l = len; l >= MIN_SNAKE_LENGTH; l--) {
-        for (int t = 0; t < 5; t++) {
-            int dx, dy, best = INT_MAX;
-            bool found = false;
-            snake_dir_delta(tries[t], &dx, &dy);
-            for (int oy = -search_r; oy <= search_r; oy++) {
-                for (int ox = -search_r; ox <= search_r; ox++) {
-                    int wx = pref.x + ox, wy = pref.y + oy;
-                    bool ok = true;
-                    for (int i = -2; i < l && ok; i++)
-                        ok = infinite_cell_free_for_spawn(state, wx - dx * i, wy - dy * i);
-                    if (!ok) continue;
-                    int d = abs(ox) + abs(oy);
-                    if (d < best) {
-                        best = d;
-                        out->head = (Point){ wx, wy };
-                        out->dir = tries[t];
-                        out->len = l;
-                        found = true;
-                    }
+    (void)pref;
+    (void)dir;
+
+    if (!state || !out || state->world.chunk_count <= 0) return false;
+
+    /* ?????????????????????????? */
+    int attempts = state->world.chunk_count * 40;
+    if (attempts < 400) attempts = 400;
+
+    for (int attempt = 0; attempt < attempts; attempt++) {
+        int target = rand() % state->world.chunk_count;
+        const WorldChunk *chunk = NULL;
+
+        for (int b = 0; b < WORLD_HASH_BUCKETS && !chunk; b++) {
+            const WorldChunk *cur = state->world.buckets[b];
+            while (cur) {
+                if (target-- == 0) {
+                    chunk = cur;
+                    break;
                 }
+                cur = cur->next;
             }
-            if (found) return true;
+        }
+        if (!chunk) continue;
+
+        int ox, oy;
+        world_chunk_origin(chunk->cx, chunk->cy, &ox, &oy);
+
+        Point head = {
+            ox + rand() % WORLD_CHUNK_SIZE,
+            oy + rand() % WORLD_CHUNK_SIZE
+        };
+        Direction chosen = (Direction)(rand() % 4);
+
+        for (int length = len; length >= MIN_SNAKE_LENGTH; length--) {
+            int dx, dy;
+            snake_dir_delta(chosen, &dx, &dy);
+
+            bool ok = true;
+            for (int i = -2; i < length && ok; i++) {
+                ok = infinite_cell_free_for_spawn(
+                    state, head.x - dx * i, head.y - dy * i
+                );
+            }
+
+            if (ok) {
+                out->head = head;
+                out->dir = chosen;
+                out->len = length;
+                return true;
+            }
         }
     }
+
     return false;
 }
 
@@ -472,7 +499,7 @@ void snake_init_for_level(GameState *state, int level, bool keep_progress) {
         SpawnPlan plan = { { 0, 0 }, DIR_RIGHT, 3 };
         setup_snake_body(&state->player, &plan);
         state->camera_target = (Vec2f){ 0.0f, 0.0f };
-        world_update(&state->world, &state->player);
+        world_update_with_snakes(&state->world, &state->player, state->ai_snakes, state->active_ai_count);
 
         for (int i = 0; i < state->active_ai_count; i++) {
             Point pref = { INFINITE_AI_SPAWN_DIST, (i == 0) ? 0 : (i * 3) };
@@ -581,7 +608,7 @@ void snake_step_player(GameState *state, float dt) {
     int hy = (int)lroundf(p->position[0].y);
 
     if (state->mode == MODE_INFINITE) {
-        world_update(&state->world, p);
+        world_update_with_snakes(&state->world, p, state->ai_snakes, state->active_ai_count);
         CellType c = world_get_cell(&state->world, hx, hy);
         if (c == CELL_WALL || c == CELL_OBSTACLE) {
             handle_player_hit(state);
@@ -726,11 +753,7 @@ void snake_update_timers(GameState *state, float dt) {
         if (ai->respawn_timer < AI_RESPAWN_COOLDOWN) continue;
 
         if (state->mode == MODE_INFINITE) {
-            int phx = state->player.continuous_initialized
-                ? (int)lroundf(state->player.position[0].x) : state->player.segments[0].x;
-            int phy = state->player.continuous_initialized
-                ? (int)lroundf(state->player.position[0].y) : state->player.segments[0].y;
-            Point pref = { phx + INFINITE_AI_SPAWN_DIST, phy + (i == 0 ? 0 : 3) };
+            Point pref = { 0, 0 };
             SpawnPlan plan;
             if (find_infinite_spawn_plan(state, pref, DIR_LEFT, 3, &plan)) {
                 setup_snake_body(ai, &plan);

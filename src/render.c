@@ -1,4 +1,4 @@
-/*
+﻿/*
  * render.c - drawing, menu input and audio.
  *
  * v7.0: continuous ribbon-mesh snake rendering with Catmull-Rom smoothing.
@@ -300,6 +300,43 @@ static void draw_snake(const Snake *s, int ox, int oy, int cs, Color head_col, C
     draw_snake_ribbon_layer(curve, curve_count, body_half,
                             Fade(body_col, alpha));
 
+    /* Speed boost: flowing energy across the entire snake body. */
+    if (s->speed_timer > 0.0f || s->manual_boost) {
+        float time = (float)GetTime();
+        float pulse = 0.5f + 0.5f * sinf(time * 9.0f);
+
+        /* A wider neon aura follows the complete body curve. */
+        draw_snake_ribbon_layer(curve, curve_count, body_half * 2.0f,
+                                Fade(head_col, alpha * (0.10f + pulse * 0.07f)));
+        draw_snake_ribbon_layer(curve, curve_count, body_half * 1.38f,
+                                Fade(head_col, alpha * 0.24f));
+
+        /* Energy particles travel from tail toward the head. */
+        if (curve_count > 1) {
+            float flow = fmodf(time * 0.85f, 1.0f);
+
+            for (int i = 0; i < 8; i++) {
+                float u = fmodf((float)i / 8.0f + flow, 1.0f);
+                int index = (int)(u * (float)(curve_count - 1));
+                Vector2 p = curve[index];
+
+                float size = head_r * (0.12f + 0.08f * pulse);
+                float brightness = 0.35f + 0.55f * pulse;
+
+                DrawCircleV(p, size * 2.2f,
+                            Fade(head_col, alpha * brightness * 0.22f));
+                DrawCircleV(p, size,
+                            Fade(WHITE, alpha * brightness));
+            }
+        }
+
+        /* Pulsing energy rings around the head. */
+        float ring_radius = head_r * (1.45f + pulse * 0.22f);
+        DrawRing(centres[0], ring_radius, ring_radius + head_r * 0.10f,
+                 0.0f, 360.0f, 32,
+                 Fade(head_col, alpha * (0.35f + pulse * 0.35f)));
+    }
+
     /* Rounded caps hide mesh ends and blend the head into the body. */
     if (n > 1) {
         DrawCircleV(curve[curve_count - 1], body_half * 0.12f, Fade(body_col, alpha));
@@ -308,6 +345,7 @@ static void draw_snake(const Snake *s, int ox, int oy, int cs, Color head_col, C
     DrawCircleV(centres[0], head_r * 1.42f, Fade(head_col, alpha * 0.12f));
     DrawCircleV(centres[0], head_r * 1.16f, Fade(head_col, alpha * 0.24f));
     DrawCircleV(centres[0], head_r, Fade(head_col, alpha));
+
 
     /* Eyes follow the continuous heading, not the nearest grid direction. */
     float fx, fy;
@@ -531,6 +569,93 @@ static int best_ai_length(const GameState *state) {
     return best;
 }
 
+
+typedef struct {
+    const char *name;
+    int length;
+    bool is_player;
+    bool alive;
+} LeaderEntry;
+
+static void draw_infinite_leaderboard(const GameState *state) {
+    LeaderEntry entries[MAX_AI_SNAKES + 1];
+    int count = 0;
+
+    entries[count++] = (LeaderEntry){
+        "YOU", state->player.alive ? state->player.length : 0,
+        true, state->player.alive
+    };
+
+    int ai_count = state->active_ai_count;
+    if (ai_count > MAX_AI_SNAKES) ai_count = MAX_AI_SNAKES;
+
+    for (int i = 0; i < ai_count; i++) {
+        const Snake *ai = &state->ai_snakes[i];
+        if (!ai->alive) continue;
+
+        static char names[MAX_AI_SNAKES][16];
+        snprintf(names[i], sizeof(names[i]), "AI-%02d", i + 1);
+
+        entries[count++] = (LeaderEntry){
+            names[i], ai->length, false, true
+        };
+    }
+
+    for (int i = 0; i < count - 1; i++) {
+        for (int j = i + 1; j < count; j++) {
+            if (entries[j].length > entries[i].length) {
+                LeaderEntry temp = entries[i];
+                entries[i] = entries[j];
+                entries[j] = temp;
+            }
+        }
+    }
+
+    int x = 16, y = 84, w = 190;
+    int row_h = 27;
+    int h = 42 + count * row_h + 10;
+
+    DrawRectangleRounded(
+        (Rectangle){ (float)x, (float)y, (float)w, (float)h },
+        0.12f, 8, (Color){ 12, 20, 38, 225 }
+    );
+    DrawRectangleRoundedLines(
+        (Rectangle){ (float)x, (float)y, (float)w, (float)h },
+        0.12f, 8, (Color){ 0, 210, 220, 180 }
+    );
+
+    DrawText("LEADERBOARD", x + 12, y + 10, 17,
+             (Color){ 0, 235, 240, 255 });
+
+    for (int i = 0; i < count; i++) {
+        int ry = y + 39 + i * row_h;
+        Color rank_color = RAYWHITE;
+
+        if (i == 0) rank_color = (Color){ 255, 210, 65, 255 };
+        else if (i == 1) rank_color = (Color){ 205, 215, 230, 255 };
+        else if (i == 2) rank_color = (Color){ 210, 145, 95, 255 };
+
+        if (entries[i].is_player) {
+            DrawRectangle(x + 5, ry - 2, w - 10, row_h - 1,
+                          (Color){ 0, 115, 145, 100 });
+            rank_color = (Color){ 0, 245, 255, 255 };
+        }
+
+        char rank[12], length[24];
+        snprintf(rank, sizeof(rank), "#%d", i + 1);
+        snprintf(length, sizeof(length), "%d", entries[i].length);
+
+        DrawText(rank, x + 10, ry + 3, 16, rank_color);
+        DrawText(entries[i].name, x + 43, ry + 3, 16, rank_color);
+        DrawText(length, x + 145, ry + 3, 16, RAYWHITE);
+
+        if (!entries[i].alive) {
+            DrawText("DEAD", x + 43, ry + 3, 16,
+                     (Color){ 255, 100, 120, 255 });
+        }
+    }
+}
+
 static void draw_overlay(const GameState *state, int sw, int sh) {
     DrawRectangle(0, 0, sw, sh, (Color){ 5, 8, 16, 175 });
     int bw = 520, bh = 220, bx = (sw - bw) / 2, by = (sh - bh) / 2;
@@ -740,6 +865,7 @@ void render_draw_frame(const GameState *state, const RenderAudio *audio,
         /* Draw HUD on top in screen space. */
         DrawRectangle(0, 0, sw, 68, (Color){ 10, 14, 24, 235 });
         draw_hud(state);
+        draw_infinite_leaderboard(state);
         if (state->screen != SCREEN_PLAYING) draw_overlay(state, sw, sh);
         return;
     }
@@ -774,3 +900,4 @@ void render_draw_frame(const GameState *state, const RenderAudio *audio,
 
     if (state->screen != SCREEN_PLAYING) draw_overlay(state, sw, sh);
 }
+

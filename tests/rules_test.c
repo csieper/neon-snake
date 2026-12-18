@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Rule tests: growth orbs, power-ups and special orbs, icons, endless mode, halved obstacles,
  * and regression tests for the bugs found in review.
  * Headless: no window and no raylib library (the keyboard is stubbed).
@@ -681,6 +681,7 @@ int main(void) {
     const Point body[8] = { {2,3}, {1,3}, {1,2}, {2,2}, {3,2}, {3,1}, {2,1}, {1,1} };   /* head first */
     for (int i = 0; i < 8; i++) { p->segments[i] = body[i]; p->prev_segments[i] = body[i]; }
     p->length = 8; p->alive = true; p->dir = DIR_RIGHT; p->next_dir = DIR_RIGHT; p->progress = 0.99f;
+    p->growth_energy = 4;
     st.map.food_count = 0;
     map_add_food(&st.map, (Point){ 3, 3 }, FOOD_NORMAL);
     step_player_frames(&st, 120);
@@ -722,3 +723,4 @@ int main(void) {
     printf("\n%s (%d failure%s)\n", failures ? "SOME CHECKS FAILED" : "ALL CHECKS PASSED", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }
+

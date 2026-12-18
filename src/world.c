@@ -248,7 +248,7 @@ bool world_chunk_has_snake(int cx, int cy, const Snake *snake) {
     return false;
 }
 
-void world_update(InfiniteWorld *world, const Snake *player) {
+void world_update_with_snakes(InfiniteWorld *world, const Snake *player, const Snake *ai_snakes, int ai_count) {
     if (!world || !player) return;
 
     int hx = player->continuous_initialized
@@ -280,7 +280,12 @@ void world_update(InfiniteWorld *world, const Snake *player) {
         while (*pp) {
             WorldChunk *cur = *pp;
             int dist = chebyshev_dist(cur->cx, cur->cy, pcx, pcy);
-            if (dist > ur && !world_chunk_has_snake(cur->cx, cur->cy, player)) {
+            bool occupied = world_chunk_has_snake(cur->cx, cur->cy, player);
+            for (int a = 0; !occupied && a < ai_count; a++) {
+                occupied = world_chunk_has_snake(cur->cx, cur->cy, &ai_snakes[a]);
+            }
+
+            if (dist > ur && !occupied) {
                 *pp = cur->next;
                 free(cur->foods);
                 free(cur);
@@ -291,6 +296,10 @@ void world_update(InfiniteWorld *world, const Snake *player) {
             }
         }
     }
+}
+
+void world_update(InfiniteWorld *world, const Snake *player) {
+    world_update_with_snakes(world, player, NULL, 0);
 }
 
 /* ----------------------------------------------------- cell & food queries */

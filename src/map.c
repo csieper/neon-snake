@@ -1,4 +1,4 @@
-/*
+﻿/*
  * map.c - the dynamic 2D grid, obstacles and random spawn helpers.
  * The grid is a CellType** built with malloc/calloc (no globals anywhere).
  */
@@ -102,9 +102,18 @@ void map_clear_dynamic_entities(GameMap *map) {
 
 static void mark_snake(GameMap *map, const Snake *s, CellType head, CellType body) {
     if (!s || !s->alive) return;
+
     for (int i = s->length - 1; i >= 0; i--) {
         Point p = s->segments[i];
-        if (map_is_inside(map, p.x, p.y)) map->grid[p.y][p.x] = (i == 0) ? head : body;
+
+        if (!map_is_inside(map, p.x, p.y)) continue;
+
+        CellType current = map->grid[p.y][p.x];
+
+        if (current == CELL_WALL || current == CELL_OBSTACLE)
+            continue;
+
+        map->grid[p.y][p.x] = (i == 0) ? head : body;
     }
 }
 
@@ -203,3 +212,4 @@ bool map_is_walkable_for_snake(const GameMap *map, int x, int y) {
     CellType c = map->grid[y][x];
     return (c == CELL_EMPTY || c == CELL_FOOD || c == CELL_BOOSTER);
 }
+
