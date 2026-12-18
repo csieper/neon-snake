@@ -12,3 +12,7 @@ highscore.dat
 libs/
 # web build
 web/
+
+*.exe
+*.o
+*.d
