@@ -27,6 +27,9 @@ void render_play_ai_down(RenderAudio *audio);
 void render_play_win(RenderAudio *audio);
 void render_play_lose(RenderAudio *audio);
 
+#define INFINITE_CELL_SIZE 26
+
+Camera2D render_build_infinite_camera(const GameState *state, int sw, int sh);
 MenuAction render_update_menu_input(GameState *state, int *input_w, int *input_h, int *active_field);
 void render_draw_frame(const GameState *state, const RenderAudio *audio,
                        int input_w, int input_h, int active_field);

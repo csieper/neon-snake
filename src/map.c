@@ -157,12 +157,18 @@ int map_food_index_at(const GameMap *map, int x, int y) {
     return -1;
 }
 
-bool map_add_food(GameMap *map, Point pos, FoodType type) {
-    if (!map || !map->foods || !map_is_inside(map, pos.x, pos.y)) return false;
+bool map_add_orb(GameMap *map, Point pos, FoodType type, OrbSize size) {
+    if (!map || !map->foods || !map->grid || !map_is_inside(map, pos.x, pos.y)) return false;
+    if (pos.x < 1 || pos.y < 1 || pos.x > map->width - 2 || pos.y > map->height - 2) return false;  /* not on the wall ring */
+    if (map->grid[pos.y][pos.x] == CELL_WALL || map->grid[pos.y][pos.x] == CELL_OBSTACLE) return false;
     if (map->food_count >= map->food_cap) return false;
-    if (map_food_index_at(map, pos.x, pos.y) >= 0) return false;      /* one food per cell */
-    map->foods[map->food_count++] = (FoodItem){ pos, type };
+    if (map_food_index_at(map, pos.x, pos.y) >= 0) return false;      /* one orb per cell */
+    map->foods[map->food_count++] = (FoodItem){ pos, type, size, (unsigned char)(rand() % ORB_COLOR_VARIANTS) };
     return true;
+}
+
+bool map_add_food(GameMap *map, Point pos, FoodType type) {
+    return map_add_orb(map, pos, type, ORB_SMALL);
 }
 
 void map_remove_food(GameMap *map, int index) {
@@ -171,13 +177,17 @@ void map_remove_food(GameMap *map, int index) {
     map->food_count--;
 }
 
-bool map_spawn_food(GameMap *map, FoodType type, Point *out_pos) {
+bool map_spawn_orb(GameMap *map, FoodType type, OrbSize size, Point *out_pos) {
     Point pos;
     if (!pick_random_empty_cell(map, &pos)) return false;
-    if (!map_add_food(map, pos, type)) return false;
+    if (!map_add_orb(map, pos, type, size)) return false;
     map->grid[pos.y][pos.x] = CELL_FOOD;
     if (out_pos) *out_pos = pos;
     return true;
+}
+
+bool map_spawn_food(GameMap *map, FoodType type, Point *out_pos) {
+    return map_spawn_orb(map, type, ORB_SMALL, out_pos);
 }
 
 bool map_spawn_booster_pos(const GameMap *map, Point *out_pos) {

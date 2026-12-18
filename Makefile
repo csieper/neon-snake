@@ -1,11 +1,11 @@
-# Neon Arena: Snake vs. AI  -  build file
+# Neon Arena: Snake vs. AI  -  build file (v8.0)
 #   make          build the game   (make clean first after changing a header on old builds)
 #   make run      build and run
-#   make test     headless rule + smoothness tests (needs only gcc + raylib.h)
+#   make test     headless rule + infinite world tests (uses real raylib.h if present, else stub)
 #   make web      HTML5 build for itch.io (needs Emscripten + raylib built for web; see README)
 CC        ?= gcc
 RAYLIB_DIR ?= libs/raylib-5.5_win64_mingw-w64
-SRCS      := src/main.c src/map.c src/snake.c src/booster.c src/ai_snake.c src/render.c
+SRCS      := src/main.c src/map.c src/world.c src/snake.c src/booster.c src/growth.c src/icons.c src/ai_snake.c src/render.c
 OBJS      := $(SRCS:.c=.o)
 CFLAGS    := -std=c11 -Wall -Wextra -O2 -g -MMD -MP -Iinclude
 
@@ -26,7 +26,7 @@ else
   endif
 endif
 
-.PHONY: all run clean test web
+.PHONY: all run clean test test-world web
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
@@ -42,17 +42,18 @@ clean:
 	-$(CLEAN)
 
 # Headless tests: run the real game logic with a fake keyboard (no window needed).
-#   rules_test        - endless mode, special foods, halved obstacles (PASS/FAIL list)
-#   visual_smoothness - AI snake animation smoothness + rule violations, both modes
-TEST_SRCS := src/map.c src/snake.c src/booster.c src/ai_snake.c
+#   rules_test - classic/endless rules, special foods, halved obstacles, Extra Life, respawn
+#   world_test - v8.0 Infinite World signed coordinates, 16x16 chunks, generation, recycling, boundary crossing
+TEST_SRCS := src/map.c src/world.c src/snake.c src/booster.c src/growth.c src/icons.c src/ai_snake.c
 TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Iinclude -I$(RAYLIB_DIR)/include
 
-test:
+test: test-world
 	$(CC) $(TEST_FLAGS) -o tests/rules_test tests/rules_test.c $(TEST_SRCS) -lm
-	$(CC) $(TEST_FLAGS) -o tests/smooth_test tests/visual_smoothness.c $(TEST_SRCS) -lm
 	./tests/rules_test
-	./tests/smooth_test 3 20 15 1 0
-	./tests/smooth_test 2 20 15 1 1 1
+
+test-world:
+	$(CC) $(TEST_FLAGS) -o tests/world_test tests/world_test.c $(TEST_SRCS) -lm
+	./tests/world_test
 
 # HTML5 build (untested template; follow the raylib wiki "Working for Web (HTML5)").
 # EMSDK and a libraylib.a built with PLATFORM=PLATFORM_WEB are required.

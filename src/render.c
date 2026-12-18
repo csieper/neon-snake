@@ -1,6 +1,7 @@
 /*
  * render.c - drawing, menu input and audio.
  *
+ * v7.0: continuous ribbon-mesh snake rendering with Catmull-Rom smoothing.
  * [AI-assisted: Claude (Anthropic), Dec 2026 - snake drawing + board drawing.
  *  What changed: snakes are interpolated with their OWN progress via
  *  snake_visual_pos(); dead AI fade out; the board is drawn with one rectangle
@@ -13,7 +14,10 @@
 #include "raylib.h"
 #include "render.h"
 #include "snake.h"
+#include "growth.h"
+#include "icons.h"
 #include "map.h"
+#include "world.h"
 
 /* ------------------------------------------------------------------- audio */
 
@@ -115,18 +119,22 @@ MenuAction render_update_menu_input(GameState *state, int *input_w, int *input_h
         if (IsKeyPressed(KEY_M)) {                    /* switch mode, keeping each mode's own map size */
             state->setup_w[state->mode] = *input_w;
             state->setup_h[state->mode] = *input_h;
-            state->mode = (state->mode == MODE_CLASSIC) ? MODE_ENDLESS : MODE_CLASSIC;
+            state->mode = (state->mode == MODE_CLASSIC) ? MODE_ENDLESS
+                        : (state->mode == MODE_ENDLESS) ? MODE_INFINITE
+                        : MODE_CLASSIC;
             *input_w = state->setup_w[state->mode];
             *input_h = state->setup_h[state->mode];
         }
-        mode_limits(state->mode, &max_w, &max_h);
-        int *target = (*active_field == 0) ? input_w : input_h;
-        int max_val = (*active_field == 0) ? max_w : max_h;
-        int step = (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) ? 5 : 1;   /* SHIFT = big steps */
-        if (key_step(KEY_UP) || key_step(KEY_W) || key_step(KEY_RIGHT) || key_step(KEY_D))
-            adjust_dimension(target, step, max_val);
-        if (key_step(KEY_DOWN) || key_step(KEY_S) || key_step(KEY_LEFT) || key_step(KEY_A))
-            adjust_dimension(target, -step, max_val);
+        if (state->mode != MODE_INFINITE) {
+            mode_limits(state->mode, &max_w, &max_h);
+            int *target = (*active_field == 0) ? input_w : input_h;
+            int max_val = (*active_field == 0) ? max_w : max_h;
+            int step = (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) ? 5 : 1;   /* SHIFT = big steps */
+            if (key_step(KEY_UP) || key_step(KEY_W) || key_step(KEY_RIGHT) || key_step(KEY_D))
+                adjust_dimension(target, step, max_val);
+            if (key_step(KEY_DOWN) || key_step(KEY_S) || key_step(KEY_LEFT) || key_step(KEY_A))
+                adjust_dimension(target, -step, max_val);
+        }
         if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) return MENU_ACTION_START_GAME;
         return MENU_ACTION_NONE;
     }
@@ -178,12 +186,71 @@ static Vector2 snake_seg_center_px(const Snake *s, int idx, int ox, int oy, int 
     };
 }
 
-/*
- * Draw one snake. Position of every segment comes from snake_visual_pos(), i.e.
- * from THIS snake's own progress, so player and AI each glide smoothly.
- * Adjacent segments are connected with a smooth stroke to avoid choppy blocks;
- * a dead AI fades out over AI_DEATH_FADE_TIME.
- */
+#define SNAKE_CURVE_STEPS 6
+#define SNAKE_CURVE_CAP (MAX_SNAKE_SEGMENTS * SNAKE_CURVE_STEPS + 1)
+
+/* Catmull-Rom interpolation gives a continuous centreline through segment centres. */
+static Vector2 snake_catmull(Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, float t) {
+    float t2 = t * t, t3 = t2 * t;
+    return (Vector2){
+        0.5f * ((2.0f * p1.x) + (-p0.x + p2.x) * t +
+                (2.0f*p0.x - 5.0f*p1.x + 4.0f*p2.x - p3.x) * t2 +
+                (-p0.x + 3.0f*p1.x - 3.0f*p2.x + p3.x) * t3),
+        0.5f * ((2.0f * p1.y) + (-p0.y + p2.y) * t +
+                (2.0f*p0.y - 5.0f*p1.y + 4.0f*p2.y - p3.y) * t2 +
+                (-p0.y + 3.0f*p1.y - 3.0f*p2.y + p3.y) * t3)
+    };
+}
+
+static float snake_tail_taper(float u) {
+    /* u=0 at head, u=1 at tail; preserve a rounded tip rather than a blunt cut. */
+    float start = 0.78f;
+    if (u <= start) return 1.0f;
+    float t = (u - start) / (1.0f - start);
+    if (t > 1.0f) t = 1.0f;
+    return 0.12f + 0.88f * (1.0f - t) * (1.0f - t);
+}
+
+/* Draw a triangle whichever way round its corners are given (raylib culls the "wrong" winding). */
+static void fill_triangle(Vector2 a, Vector2 b, Vector2 c, Color col) {
+    DrawTriangle(a, b, c, col);
+    DrawTriangle(a, c, b, col);
+}
+
+/* Draw a ribbon layer around the sampled centreline. Width is the full ribbon width. */
+static void draw_snake_ribbon_layer(const Vector2 *points, int count,
+                                    float half_width, Color color) {
+    if (count < 2) return;
+    for (int i = 0; i < count - 1; ++i) {
+        Vector2 before = points[(i > 0) ? i - 1 : i];
+        Vector2 after = points[i + 1];
+        float dx = after.x - before.x;
+        float dy = after.y - before.y;
+        float len = sqrtf(dx*dx + dy*dy);
+        if (len < 0.0001f) continue;
+        float nx = -dy / len, ny = dx / len;
+        float u = (float)i / (float)(count - 1);
+        float w = half_width * snake_tail_taper(u);
+        Vector2 left = { points[i].x + nx*w, points[i].y + ny*w };
+        Vector2 right = { points[i].x - nx*w, points[i].y - ny*w };
+
+        Vector2 bafter = points[i + 1];
+        float ndx = points[(i + 2 < count) ? i + 2 : i + 1].x - points[i].x;
+        float ndy = points[(i + 2 < count) ? i + 2 : i + 1].y - points[i].y;
+        float nlen = sqrtf(ndx*ndx + ndy*ndy);
+        if (nlen < 0.0001f) continue;
+        float nnx = -ndy/nlen, nny = ndx/nlen;
+        float u2 = (float)(i+1)/(float)(count-1);
+        float w2 = half_width * snake_tail_taper(u2);
+        Vector2 left2 = { bafter.x + nnx*w2, bafter.y + nny*w2 };
+        Vector2 right2 = { bafter.x - nnx*w2, bafter.y - nny*w2 };
+        /* Use fill_triangle to prevent Raylib CCW back-face culling from hiding the snake body. */
+        fill_triangle(left, right, left2, color);
+        fill_triangle(right, right2, left2, color);
+    }
+}
+
+/* One renderer is shared by the player and every AI snake. */
 static void draw_snake(const Snake *s, int ox, int oy, int cs, Color head_col, Color body_col) {
     if (!s || s->length <= 0) return;
 
@@ -192,78 +259,207 @@ static void draw_snake(const Snake *s, int ox, int oy, int cs, Color head_col, C
         alpha = 1.0f - s->respawn_timer / AI_DEATH_FADE_TIME;
         if (alpha <= 0.0f) return;
     } else if (s->invincible_timer > 0.0f) {
-        if (((int)(s->invincible_timer * 14.0f)) % 2 == 1) return;   /* blink while protected */
+        if (((int)(s->invincible_timer * 14.0f)) % 2 == 1) return;
     }
 
-    float body_r = (float)cs * 0.34f;
+    Vector2 centres[MAX_SNAKE_SEGMENTS];
+    Vector2 curve[SNAKE_CURVE_CAP];
+    int n = s->length;
+    for (int i = 0; i < n; ++i)
+        centres[i] = snake_seg_center_px(s, i, ox, oy, cs);
+
+    int curve_count = 0;
+    if (n == 1) {
+        curve[curve_count++] = centres[0];
+    } else {
+        for (int i = 0; i < n - 1; ++i) {
+            Vector2 p0 = centres[(i > 0) ? i - 1 : i];
+            Vector2 p1 = centres[i];
+            Vector2 p2 = centres[i + 1];
+            Vector2 p3 = centres[(i + 2 < n) ? i + 2 : i + 1];
+            for (int step = 0; step < SNAKE_CURVE_STEPS; ++step) {
+                float t = (float)step / (float)SNAKE_CURVE_STEPS;
+                curve[curve_count++] = snake_catmull(p0, p1, p2, p3, t);
+            }
+        }
+        curve[curve_count++] = centres[n - 1];
+    }
+
+    float body_half = (float)cs * 0.29f;
+    if (body_half < 1.5f) body_half = 1.5f;
     float head_r = (float)cs * 0.40f;
-    if (body_r < 2.0f) body_r = 2.0f;
     if (head_r < 2.5f) head_r = 2.5f;
 
-    for (int i = s->length - 1; i > 0; i--) {
-        Vector2 p1 = snake_seg_center_px(s, i, ox, oy, cs);
-        Vector2 p2 = snake_seg_center_px(s, i - 1, ox, oy, cs);
-        if (fabsf(p1.x - p2.x) <= (float)cs * 2.5f && fabsf(p1.y - p2.y) <= (float)cs * 2.5f) {
-            DrawLineEx(p1, p2, body_r * 1.65f, Fade(body_col, alpha));
-        }
+    /* Broad, soft outer bloom followed by a tighter neon halo and solid core. */
+    draw_snake_ribbon_layer(curve, curve_count, body_half * 2.25f,
+                            Fade(body_col, alpha * 0.10f));
+    draw_snake_ribbon_layer(curve, curve_count, body_half * 1.65f,
+                            Fade(body_col, alpha * 0.22f));
+    draw_snake_ribbon_layer(curve, curve_count, body_half * 1.28f,
+                            Fade(body_col, alpha * 0.42f));
+    draw_snake_ribbon_layer(curve, curve_count, body_half,
+                            Fade(body_col, alpha));
+
+    /* Rounded caps hide mesh ends and blend the head into the body. */
+    if (n > 1) {
+        DrawCircleV(curve[curve_count - 1], body_half * 0.12f, Fade(body_col, alpha));
+        DrawCircleV(curve[0], body_half * 0.96f, Fade(body_col, alpha));
+    }
+    DrawCircleV(centres[0], head_r * 1.42f, Fade(head_col, alpha * 0.12f));
+    DrawCircleV(centres[0], head_r * 1.16f, Fade(head_col, alpha * 0.24f));
+    DrawCircleV(centres[0], head_r, Fade(head_col, alpha));
+
+    /* Eyes follow the continuous heading, not the nearest grid direction. */
+    float fx, fy;
+    if (s->continuous_initialized) { fx = cosf(s->heading); fy = sinf(s->heading); }
+    else {
+        int idx, idy;
+        snake_dir_delta(s->dir, &idx, &idy);
+        fx = (float)idx; fy = (float)idy;
+    }
+    float eye_r = head_r * 0.22f;
+    if (eye_r < 1.5f) eye_r = 1.5f;
+    float fwd = head_r * 0.35f, side = head_r * 0.30f;
+    DrawCircleV((Vector2){ centres[0].x + fx*fwd - fy*side,
+                           centres[0].y + fy*fwd + fx*side }, eye_r, Fade(WHITE, alpha));
+    DrawCircleV((Vector2){ centres[0].x + fx*fwd + fy*side,
+                           centres[0].y + fy*fwd - fx*side }, eye_r, Fade(WHITE, alpha));
+}
+
+/* ---------------------------------------------------------------- power-up icons */
+
+/*
+ * One power-up icon (shapes, names and colours come from icons.c).
+ *   detailed: dark badge + coloured ring + glyph, for normal cell sizes.
+ *   otherwise: just a bigger glyph on a soft glow, so it stays readable on a crowded big map.
+ * r is the badge radius in pixels.
+ */
+static void draw_item_icon(ItemIcon icon, Vector2 c, float r, bool detailed) {
+    if (icon == ICON_NONE) return;
+    int cr, cg, cb;
+    icon_rgb(icon, &cr, &cg, &cb);
+    Color col = { (unsigned char)cr, (unsigned char)cg, (unsigned char)cb, 255 };
+    float scale;
+
+    if (detailed) {
+        DrawCircleV(c, r * 1.45f, Fade(col, 0.14f));                          /* glow    */
+        DrawCircleV(c, r * 1.08f, (Color){ 10, 14, 24, 235 });                /* badge   */
+        DrawRing(c, r * 1.02f, r * 1.14f, 0.0f, 360.0f, 28, Fade(col, 0.95f)); /* ring    */
+        scale = r * 0.80f;
+    } else {
+        DrawCircleV(c, r * 1.15f, Fade(col, 0.18f));
+        scale = r * 1.05f;
     }
 
-    for (int i = s->length - 1; i >= 0; i--) {
-        Vector2 c = snake_seg_center_px(s, i, ox, oy, cs);
-        float r = (i == 0) ? head_r : body_r;
-        Color col = (i == 0) ? head_col : body_col;
-        DrawCircleV(c, r, Fade(col, alpha));
-
-        if (i == 0) {                                   /* two eyes, looking along dir */
-            float ex = 0.0f, ey = 0.0f;
-            if (s->dir == DIR_RIGHT) ex = r * 0.35f;
-            else if (s->dir == DIR_LEFT) ex = -r * 0.35f;
-            else if (s->dir == DIR_DOWN) ey = r * 0.35f;
-            else ey = -r * 0.35f;
-            float eye_r = r * 0.22f;
-            if (eye_r < 1.5f) eye_r = 1.5f;
-            DrawCircleV((Vector2){ c.x + ex - ey * 0.65f, c.y + ey - ex * 0.65f }, eye_r, Fade(WHITE, alpha));
-            DrawCircleV((Vector2){ c.x + ex + ey * 0.65f, c.y + ey + ex * 0.65f }, eye_r, Fade(WHITE, alpha));
+    IconPrim prims[ICON_MAX_PRIMS];
+    int n = icon_get_prims(icon, prims, ICON_MAX_PRIMS);
+    for (int i = 0; i < n; i++) {
+        const IconPrim *p = &prims[i];
+        if (p->kind == PRIM_TRIANGLE) {
+            fill_triangle((Vector2){ c.x + p->x1 * scale, c.y + p->y1 * scale },
+                          (Vector2){ c.x + p->x2 * scale, c.y + p->y2 * scale },
+                          (Vector2){ c.x + p->x3 * scale, c.y + p->y3 * scale }, col);
+        } else if (p->kind == PRIM_CIRCLE) {
+            DrawCircleV((Vector2){ c.x + p->x1 * scale, c.y + p->y1 * scale }, p->r * scale, col);
+        } else {
+            float thick = 2.0f * p->r * scale;
+            if (thick < 1.0f) thick = 1.0f;
+            DrawLineEx((Vector2){ c.x + p->x1 * scale, c.y + p->y1 * scale },
+                       (Vector2){ c.x + p->x2 * scale, c.y + p->y2 * scale }, thick, col);
         }
     }
 }
 
+static Vector2 cell_center(Point p, int ox, int oy, int cs) {
+    return (Vector2){ (float)(ox + p.x * cs) + (float)cs * 0.5f, (float)(oy + p.y * cs) + (float)cs * 0.5f };
+}
+
+/* A power-up lying on the map: gently pulsing; blinks during its last 3 seconds before it fades. */
+static void draw_item_on_map(ItemIcon icon, Point pos, int ox, int oy, int cs, float time_left) {
+    if (time_left >= 0.0f && time_left < 3.0f && ((int)((float)GetTime() * 6.0f)) % 2 == 0) return;
+    float pulse = 1.0f + 0.06f * sinf((float)GetTime() * 6.0f);
+    draw_item_icon(icon, cell_center(pos, ox, oy, cs), (float)cs * 0.46f * pulse, cs >= 20);
+}
+
+/* One legend entry (icon + name) for the menu. */
+static void draw_legend_entry(ItemIcon icon, int x, int y) {
+    int cr, cg, cb;
+    icon_rgb(icon, &cr, &cg, &cb);
+    draw_item_icon(icon, (Vector2){ (float)x + 14.0f, (float)y + 11.0f }, 13.0f, true);
+    DrawText(icon_name(icon), x + 34, y + 2, 18, (Color){ (unsigned char)cr, (unsigned char)cg, (unsigned char)cb, 255 });
+}
+
 static void draw_menu(const GameState *state, int input_w, int input_h, int active_field) {
     DrawText("NEON ARENA: SNAKE VS. AI", 70, 45, 38, (Color){ 0, 240, 255, 255 });
-    DrawText("Pure C11 + Raylib 5.5 | Zero Globals | Dynamic Grid", 70, 92, 20, (Color){ 160, 180, 210, 255 });
-
-    DrawRectangle(70, 135, 520, 170, (Color){ 20, 28, 46, 255 });
-    DrawRectangleLines(70, 135, 520, 170, (Color){ 0, 200, 255, 180 });
-    int max_w, max_h;
-    mode_limits(state->mode, &max_w, &max_h);
-    char range_buf[96];
-    snprintf(range_buf, sizeof(range_buf), "Map Size Setup (width %d-%d, height %d-%d):",
-             MIN_MAP_SIZE, max_w, MIN_MAP_SIZE, max_h);
-    DrawText(range_buf, 92, 152, 22, RAYWHITE);
-
-    Color on = { 255, 220, 70, 255 };
-    char w_buf[32], h_buf[32];
-    snprintf(w_buf, sizeof(w_buf), "%s Width : %2d", (active_field == 0) ? ">" : " ", input_w);
-    snprintf(h_buf, sizeof(h_buf), "%s Height: %2d", (active_field == 1) ? ">" : " ", input_h);
-    DrawText(w_buf, 95, 192, 24, (active_field == 0) ? on : RAYWHITE);
-    DrawText(h_buf, 95, 228, 24, (active_field == 1) ? on : RAYWHITE);
-    DrawText("UP/DOWN or LEFT/RIGHT adjust (hold SHIFT: +-5), TAB switches field", 92, 272, 16, LIGHTGRAY);
+    DrawText("v9.0 | Pure C11 + Raylib 5.5 | Zero Globals | Infinite World + AI", 70, 92, 20, (Color){ 160, 180, 210, 255 });
 
     bool endless = (state->mode == MODE_ENDLESS);
+    bool infinite = (state->mode == MODE_INFINITE);
+    Color on = { 255, 220, 70, 255 };
+
+    DrawRectangle(70, 135, 520, 170, (Color){ 20, 28, 46, 255 });
+    DrawRectangleLines(70, 135, 520, 170, infinite ? (Color){ 90, 255, 175, 200 } : (Color){ 0, 200, 255, 180 });
+    if (infinite) {
+        DrawText("Infinite World (16x16 Chunks):", 92, 152, 22, RAYWHITE);
+        DrawText("Unbounded +/- world coordinates", 95, 194, 22, (Color){ 90, 255, 175, 255 });
+        DrawText("Camera2D tracks the snake head", 95, 228, 22, (Color){ 90, 255, 175, 255 });
+        DrawText("Chunks generate nearby & recycle when far and unoccupied", 92, 272, 16, LIGHTGRAY);
+    } else {
+        int max_w, max_h;
+        mode_limits(state->mode, &max_w, &max_h);
+        char range_buf[96];
+        snprintf(range_buf, sizeof(range_buf), "Map Size Setup (width %d-%d, height %d-%d):",
+                 MIN_MAP_SIZE, max_w, MIN_MAP_SIZE, max_h);
+        DrawText(range_buf, 92, 152, 22, RAYWHITE);
+
+        char w_buf[32], h_buf[32];
+        snprintf(w_buf, sizeof(w_buf), "%s Width : %2d", (active_field == 0) ? ">" : " ", input_w);
+        snprintf(h_buf, sizeof(h_buf), "%s Height: %2d", (active_field == 1) ? ">" : " ", input_h);
+        DrawText(w_buf, 95, 192, 24, (active_field == 0) ? on : RAYWHITE);
+        DrawText(h_buf, 95, 228, 24, (active_field == 1) ? on : RAYWHITE);
+        DrawText("UP/DOWN or LEFT/RIGHT adjust (hold SHIFT: +-5), TAB switches field", 92, 272, 16, LIGHTGRAY);
+    }
+
     DrawRectangle(70, 320, 520, 110, (Color){ 20, 28, 46, 255 });
-    DrawRectangleLines(70, 320, 520, 110, endless ? (Color){ 255, 120, 220, 200 } : (Color){ 0, 200, 255, 180 });
-    DrawText(endless ? "Mode: ENDLESS   (press M to switch)" : "Mode: CLASSIC   (press M to switch)", 92, 335, 22,
-             endless ? (Color){ 255, 140, 230, 255 } : on);
-    if (endless) {
-        DrawText("You vs. 1 AI, no obstacles. Dead snakes drop energy points.", 92, 372, 17, LIGHTGRAY);
+    Color mode_border = infinite ? (Color){ 90, 255, 175, 200 }
+                      : endless  ? (Color){ 255, 120, 220, 200 }
+                                 : (Color){ 0, 200, 255, 180 };
+    Color mode_title = infinite ? (Color){ 90, 255, 175, 255 }
+                     : endless  ? (Color){ 255, 140, 230, 255 }
+                                : on;
+    DrawRectangleLines(70, 320, 520, 110, mode_border);
+    DrawText(infinite ? "Mode: INFINITE WORLD   (press M to switch)"
+           : endless  ? "Mode: ENDLESS   (press M to switch)"
+                      : "Mode: CLASSIC   (press M to switch)",
+             92, 335, 22, mode_title);
+    if (infinite) {
+        DrawText("Explore an endless 16x16 chunked world with +/- coords.", 92, 372, 17, LIGHTGRAY);
+        DrawText("Dynamic food & obstacles; camera follows your snake head.", 92, 396, 17, LIGHTGRAY);
+    } else if (endless) {
+        DrawText("You vs. 1 AI, no obstacles. Dead snakes drop orbs (+1 each).", 92, 372, 17, LIGHTGRAY);
         DrawText("They come back; the game ends when the board is full.", 92, 396, 17, LIGHTGRAY);
     } else {
-        DrawText("3 levels, reach the target length. Rare special foods:", 92, 372, 17, LIGHTGRAY);
-        DrawText("gold = speed boost (2 s)    red = +1 life", 92, 396, 17, LIGHTGRAY);
+        DrawText("Orbs: green +1, blue +3, purple +5 growth. Reach the target length.", 92, 372, 17, LIGHTGRAY);
+        DrawText("Rare special orbs: Score Star and Freeze (see the icons below).", 92, 396, 17, LIGHTGRAY);
     }
 
     DrawText("ENTER starts  |  WASD / Arrows move  |  P pause  |  Q / ESC leave", 70, 455, 19, (Color){ 120, 255, 190, 255 });
-    DrawText("Boosters: Speed Boost | Size Reduce | Extra Life  (pink ? item)", 70, 485, 19, (Color){ 255, 120, 220, 255 });
+
+    /* Legend: every power-up has its own icon; the type that appears next is chosen at random. */
+    bool classic = (state->mode == MODE_CLASSIC);
+    int count = classic ? 5 : (state->mode == MODE_INFINITE ? 4 : 3);
+    int sw = GetScreenWidth();
+    int spacing = (sw - 140) / count;
+    if (spacing > 190) spacing = 190;
+    DrawText(classic ? "Power-ups and special orbs (what appears next is random):"
+                     : "Power-ups (what appears next is random):", 70, 485, 19, (Color){ 255, 205, 120, 255 });
+    for (int i = 0; i < count; i++) draw_legend_entry((ItemIcon)i, 70 + i * spacing, 520);
+    DrawText("Speed Boost: faster for 5 s, score x1.5     Shrink: cuts 3 tail segments (they drop as orbs)     Extra Life: +1 life",
+             70, 560, 15, LIGHTGRAY);
+    if (classic)
+        DrawText("Score Star: score x2 for 8 s     Freeze: the AI snakes stop for 3 s", 70, 582, 15, LIGHTGRAY);
+    else if (state->mode == MODE_INFINITE)
+        DrawText("Score Star: score x2 for 8 s", 70, 582, 15, LIGHTGRAY);
 }
 
 static void draw_board(const GameMap *map, int ox, int oy, int cs) {
@@ -291,31 +487,41 @@ static void draw_board(const GameMap *map, int ox, int oy, int cs) {
     }
 }
 
-static void draw_pulse_item(Point p, int ox, int oy, int cs, float base, float amp, float speed, Color col) {
-    float rad = (float)cs * (base + amp * sinf((float)GetTime() * speed));
-    DrawCircleV((Vector2){ (float)(ox + p.x * cs) + (float)cs * 0.5f, (float)(oy + p.y * cs) + (float)cs * 0.5f },
-                rad, col);
+/* ?????????????????? */
+static Color orb_color(const FoodItem *f) {
+    static const Color palette[ORB_COLOR_VARIANTS] = {
+        { 255, 95, 95, 255 }, { 255, 170, 65, 255 }, { 245, 225, 75, 255 },
+        { 100, 225, 125, 255 }, { 70, 195, 245, 255 }, { 125, 125, 255, 255 },
+        { 220, 115, 245, 255 }
+    };
+    return palette[f->color_index % ORB_COLOR_VARIANTS];
 }
 
-/* Centered label on a cell (skipped when cells are too small to read). */
-static void draw_cell_label(Point p, int ox, int oy, int cs, const char *text, Color col) {
-    if (cs < 18) return;
-    int fs = cs / 2;
-    int tw = MeasureText(text, fs);
-    DrawText(text, ox + p.x * cs + (cs - tw) / 2, oy + p.y * cs + (cs - fs) / 2, fs, col);
-}
-
-/* Normal = green, speed = gold "S", life = red "+". Special foods are drawn a bit larger. */
 static void draw_food(const FoodItem *f, int ox, int oy, int cs) {
-    if (f->type == FOOD_SPEED) {
-        draw_pulse_item(f->pos, ox, oy, cs, 0.38f, 0.05f, 9.0f, (Color){ 255, 205, 40, 255 });
-        draw_cell_label(f->pos, ox, oy, cs, "S", (Color){ 60, 40, 0, 255 });
-    } else if (f->type == FOOD_LIFE) {
-        draw_pulse_item(f->pos, ox, oy, cs, 0.38f, 0.05f, 9.0f, (Color){ 255, 60, 90, 255 });
-        draw_cell_label(f->pos, ox, oy, cs, "+", WHITE);
-    } else {
-        draw_pulse_item(f->pos, ox, oy, cs, 0.30f, 0.06f, 7.0f, (Color){ 80, 255, 150, 255 });
+    float t = (float)GetTime();
+    Vector2 c = {
+        (float)(ox + f->pos.x * cs) + (float)cs * 0.5f,
+        (float)(oy + f->pos.y * cs) + (float)cs * 0.5f
+    };
+
+    ItemIcon special = icon_for_food(f->type);
+    if (special != ICON_NONE) {
+        draw_item_on_map(special, f->pos, ox, oy, cs, -1.0f);
+        return;
     }
+
+    Color col = orb_color(f);
+    float pulse = 1.0f + 0.08f * sinf(t * (6.0f + 1.2f * (float)growth_orb_value(f->size)));
+    float r = (float)cs * growth_orb_radius(f->size) * pulse;
+
+    if (growth_orb_value(f->size) >= 4)
+        DrawCircleV(c, r * 1.55f, Fade(col, 0.16f));
+    for (int ring = 1; ring <= growth_orb_rings(f->size); ring++)
+        DrawCircleLinesV(c, r + (float)cs * 0.06f * (float)ring, Fade(col, 0.8f));
+
+    DrawCircleV(c, r, col);
+    DrawCircleV((Vector2){ c.x - r * 0.30f, c.y - r * 0.30f },
+                r * 0.28f, Fade(WHITE, 0.55f));
 }
 
 static int best_ai_length(const GameState *state) {
@@ -363,7 +569,20 @@ static void draw_overlay(const GameState *state, int sw, int sh) {
 
 static void draw_hud(const GameState *state) {
     char buf[256];
-    if (state->mode == MODE_ENDLESS) {
+    if (state->mode == MODE_INFINITE) {
+        int hx = state->player.continuous_initialized
+            ? (int)lroundf(state->player.position[0].x) : state->player.segments[0].x;
+        int hy = state->player.continuous_initialized
+            ? (int)lroundf(state->player.position[0].y) : state->player.segments[0].y;
+        int cx, cy;
+        world_cell_to_chunk(hx, hy, &cx, &cy);
+        char grow[16] = "";
+        if (state->player.grow_pending > 0) snprintf(grow, sizeof(grow), " (+%d)", state->player.grow_pending);
+        snprintf(buf, sizeof(buf),
+                 "INFINITE  |  Score: %d  |  High: %d  |  Len: %d%s  |  Pos: (%d,%d)  |  Chunk: (%d,%d)  |  Loaded: %d",
+                 state->score, state->high_score, state->player.length, grow,
+                 hx, hy, cx, cy, state->world.chunk_count);
+    } else if (state->mode == MODE_ENDLESS) {
         int occupied, inner;
         snake_board_fill(state, &occupied, &inner);
         snprintf(buf, sizeof(buf), "ENDLESS  |  Score: %d  |  High: %d  |  Len: %d (best AI %d)  |  Lives: %d  |  Board: %d%%",
@@ -371,22 +590,113 @@ static void draw_hud(const GameState *state) {
                  best_ai_length(state), state->player.lives, (inner > 0) ? (occupied * 100 / inner) : 0);
     } else {
         LevelConfig cfg = snake_get_game_config(state);
-        snprintf(buf, sizeof(buf), "LV %d/%d  |  Score: %d  |  High: %d  |  Len: %d/%d  |  Lives: %d",
+        char grow[16] = "";
+        if (state->player.grow_pending > 0) snprintf(grow, sizeof(grow), " (+%d)", state->player.grow_pending);
+        snprintf(buf, sizeof(buf), "LV %d/%d  |  Score: %d  |  High: %d  |  Len: %d%s/%d  |  Lives: %d",
                  state->current_level, MAX_LEVELS, state->score, state->high_score,
-                 state->player.length, cfg.target_length, state->player.lives);
+                 state->player.length, grow, cfg.target_length, state->player.lives);
     }
     DrawText(buf, 20, 20, 20, RAYWHITE);
 
     if (state->mode == MODE_ENDLESS && !state->player.alive) {
         snprintf(buf, sizeof(buf), "You crashed! Respawning in %.1fs", ENDLESS_PLAYER_RESPAWN - state->player.respawn_timer);
         DrawText(buf, 20, 44, 17, (Color){ 255, 110, 130, 255 });
-    } else if (state->player.speed_timer > 0.0f) {
-        snprintf(buf, sizeof(buf), "SPEED BOOST: %.1fs (1.5x Score)", state->player.speed_timer);
-        DrawText(buf, 20, 44, 17, (Color){ 255, 220, 60, 255 });
-    } else if (state->booster.active) {
-        DrawText("Special Booster spawned on map!", 20, 44, 17, (Color){ 255, 90, 210, 255 });
+        return;
+    }
+
+    /* Second line: every running effect as icon + countdown; otherwise what lies on the map. */
+    int x = 20, y = 44;
+    const struct { ItemIcon icon; float time; const char *what; } effects[3] = {
+        { ICON_SPEED,  state->player.speed_timer, "faster, score x1.5" },
+        { ICON_STAR,   state->player.score_timer, "score x2" },
+        { ICON_FREEZE, state->ai_freeze_timer,    "AI frozen" },
+    };
+    int shown = 0;
+    for (int k = 0; k < 3; k++) {
+        if (effects[k].time <= 0.0f) continue;
+        int cr, cg, cb;
+        icon_rgb(effects[k].icon, &cr, &cg, &cb);
+        draw_item_icon(effects[k].icon, (Vector2){ (float)x + 11.0f, (float)y + 9.0f }, 10.0f, true);
+        snprintf(buf, sizeof(buf), "%s %.1fs", effects[k].what, effects[k].time);
+        DrawText(buf, x + 28, y, 17, (Color){ (unsigned char)cr, (unsigned char)cg, (unsigned char)cb, 255 });
+        x += 28 + MeasureText(buf, 17) + 22;
+        shown++;
+    }
+    if (shown > 0) return;
+
+    if (state->booster.active) {
+        ItemIcon icon = icon_for_booster(state->booster.spawned_type);
+        int cr, cg, cb;
+        icon_rgb(icon, &cr, &cg, &cb);
+        draw_item_icon(icon, (Vector2){ (float)x + 11.0f, (float)y + 9.0f }, 10.0f, true);
+        snprintf(buf, sizeof(buf), "Power-up on the map: %s (%.0fs left)", icon_name(icon), state->booster.life_timer);
+        DrawText(buf, x + 28, y, 17, (Color){ (unsigned char)cr, (unsigned char)cg, (unsigned char)cb, 255 });
     } else {
         DrawText("WASD / Arrows: Move   P: Pause   Q / ESC: Leave", 20, 44, 17, LIGHTGRAY);
+    }
+}
+
+Camera2D render_build_infinite_camera(const GameState *state, int sw, int sh) {
+    int top_bar_h = 68;
+    float cs = (float)INFINITE_CELL_SIZE;
+    Camera2D cam = { 0 };
+    cam.offset = (Vector2){ (float)sw * 0.5f, (float)top_bar_h + (float)(sh - top_bar_h) * 0.5f };
+    cam.target = (Vector2){
+        (state->camera_target.x + 0.5f) * cs,
+        (state->camera_target.y + 0.5f) * cs
+    };
+    cam.rotation = 0.0f;
+    cam.zoom = 1.0f;
+    return cam;
+}
+
+typedef struct {
+    int cs;
+    Color grid_line;
+    Color chunk_border;
+    Color chunk_bg;
+} WorldDrawCtx;
+
+static void draw_single_chunk(const WorldChunk *chunk, void *user_data) {
+    const WorldDrawCtx *ctx = (const WorldDrawCtx *)user_data;
+    int cs = ctx->cs;
+    int ox, oy;
+    world_chunk_origin(chunk->cx, chunk->cy, &ox, &oy);
+    int px = ox * cs;
+    int py = oy * cs;
+    int size_px = WORLD_CHUNK_SIZE * cs;
+
+    DrawRectangle(px, py, size_px, size_px, ctx->chunk_bg);
+
+    for (int i = 0; i <= WORLD_CHUNK_SIZE; i++) {
+        DrawLine(px + i * cs, py, px + i * cs, py + size_px, ctx->grid_line);
+        DrawLine(px, py + i * cs, px + size_px, py + i * cs, ctx->grid_line);
+    }
+    DrawRectangleLines(px, py, size_px, size_px, ctx->chunk_border);
+
+    /* Subtle chunk coordinate label in the top-left corner of each 16x16 chunk. */
+    char cbuf[32];
+    snprintf(cbuf, sizeof(cbuf), "(%d,%d)", chunk->cx, chunk->cy);
+    DrawText(cbuf, px + 5, py + 4, 12, (Color){ 90, 140, 180, 140 });
+
+    /* Static obstacles in this chunk. */
+    for (int ly = 0; ly < WORLD_CHUNK_SIZE; ly++) {
+        for (int lx = 0; lx < WORLD_CHUNK_SIZE; lx++) {
+            if (chunk->cells[ly][lx] == CELL_OBSTACLE) {
+                float pad = (float)cs * 0.14f;
+                int cxp = (ox + lx) * cs;
+                int cyp = (oy + ly) * cs;
+                DrawRectangleRounded(
+                    (Rectangle){ (float)cxp + pad, (float)cyp + pad,
+                                 (float)cs - pad * 2.0f, (float)cs - pad * 2.0f },
+                    0.25f, 6, (Color){ 255, 70, 110, 255 });
+            }
+        }
+    }
+
+    /* Dynamic food orbs belonging to this chunk. */
+    for (int i = 0; i < chunk->food_count; i++) {
+        draw_food(&chunk->foods[i], 0, 0, cs);
     }
 }
 
@@ -401,6 +711,39 @@ void render_draw_frame(const GameState *state, const RenderAudio *audio,
         draw_menu(state, input_w, input_h, active_field);
         return;
     }
+    if (state->mode == MODE_INFINITE) {
+        Camera2D cam = render_build_infinite_camera(state, sw, sh);
+        WorldDrawCtx ctx = {
+            INFINITE_CELL_SIZE,
+            (Color){ 32, 44, 70, 115 },
+            (Color){ 0, 210, 195, 110 },
+            (Color){ 15, 21, 36, 255 }
+        };
+
+        BeginMode2D(cam);
+        world_for_each_chunk(&state->world, draw_single_chunk, &ctx);
+        if (state->booster.active) {
+            draw_item_on_map(icon_for_booster(state->booster.spawned_type),
+                             state->booster.pos, 0, 0, INFINITE_CELL_SIZE,
+                             state->booster.life_timer);
+        }
+        bool frozen = (state->ai_freeze_timer > 0.0f);
+        Color ai_head = frozen ? (Color){ 200, 235, 255, 255 } : (Color){ 255, 110, 220, 255 };
+        Color ai_body = frozen ? (Color){ 120, 170, 215, 255 } : (Color){ 185, 55, 175, 255 };
+        for (int i = 0; i < state->active_ai_count; i++) {
+            draw_snake(&state->ai_snakes[i], 0, 0, INFINITE_CELL_SIZE, ai_head, ai_body);
+        }
+        draw_snake(&state->player, 0, 0, INFINITE_CELL_SIZE,
+                   (Color){ 0, 255, 240, 255 }, (Color){ 0, 155, 220, 255 });
+        EndMode2D();
+
+        /* Draw HUD on top in screen space. */
+        DrawRectangle(0, 0, sw, 68, (Color){ 10, 14, 24, 235 });
+        draw_hud(state);
+        if (state->screen != SCREEN_PLAYING) draw_overlay(state, sw, sh);
+        return;
+    }
+
     if (!state->map.grid) return;
 
     int top_bar_h = 68;
@@ -417,13 +760,16 @@ void render_draw_frame(const GameState *state, const RenderAudio *audio,
     draw_board(&state->map, ox, oy, cs);
 
     for (int i = 0; i < state->map.food_count; i++) draw_food(&state->map.foods[i], ox, oy, cs);
-    if (state->booster.active) {
-        draw_pulse_item(state->booster.pos, ox, oy, cs, 0.34f, 0.09f, 12.0f, (Color){ 255, 80, 220, 255 });
-        draw_cell_label(state->booster.pos, ox, oy, cs, "?", WHITE);   /* type is a surprise (rand) */
-    }
+    if (state->booster.active)
+        draw_item_on_map(icon_for_booster(state->booster.spawned_type), state->booster.pos, ox, oy, cs,
+                         state->booster.life_timer);
 
+    /* Frozen AI snakes turn ice-blue so it is obvious why they stopped. */
+    bool frozen = (state->ai_freeze_timer > 0.0f);
+    Color ai_head = frozen ? (Color){ 200, 235, 255, 255 } : (Color){ 255, 110, 220, 255 };
+    Color ai_body = frozen ? (Color){ 120, 170, 215, 255 } : (Color){ 185, 55, 175, 255 };
     for (int i = 0; i < state->active_ai_count; i++)
-        draw_snake(&state->ai_snakes[i], ox, oy, cs, (Color){ 255, 110, 220, 255 }, (Color){ 185, 55, 175, 255 });
+        draw_snake(&state->ai_snakes[i], ox, oy, cs, ai_head, ai_body);
     draw_snake(&state->player, ox, oy, cs, (Color){ 0, 255, 240, 255 }, (Color){ 0, 155, 220, 255 });
 
     if (state->screen != SCREEN_PLAYING) draw_overlay(state, sw, sh);
